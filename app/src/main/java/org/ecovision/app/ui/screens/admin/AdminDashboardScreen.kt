@@ -1,10 +1,8 @@
 package org.ecovision.app.ui.screens.admin
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -12,6 +10,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -19,11 +19,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -33,335 +40,388 @@ import org.ecovision.app.theme.*
 import org.ecovision.app.ui.components.*
 import java.util.UUID
 
+// =========================================================================
+// PAGE 1: ADMIN HOME & KYC VERIFICATION DESK
+// =========================================================================
 @Composable
-fun AdminDashboardScreen() {
+fun AdminDashboardScreen(
+    onNavigateToUsers: () -> Unit = {},
+    onNavigateToVouchers: () -> Unit = {},
+    onNavigateToPayouts: () -> Unit = {},
+    onNavigateToAlertsSystem: () -> Unit = {}
+) {
     val settings by SessionManager.platformSettings.collectAsState()
+    val currentAdmin by SessionManager.currentProfile.collectAsState()
+    val unreadNotifCount by SessionManager.unreadNotificationCount.collectAsState()
+    val realtimeTick by SessionManager.realtimeTick.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var profiles by remember { mutableStateOf<List<Profile>>(emptyList()) }
-    var slabs by remember { mutableStateOf<List<WeightPricingSlab>>(emptyList()) }
     var vouchers by remember { mutableStateOf<List<EcoVoucher>>(emptyList()) }
     var cashRedemptions by remember { mutableStateOf<List<CashRedemption>>(emptyList()) }
     var voucherRedemptions by remember { mutableStateOf<List<VoucherRedemption>>(emptyList()) }
-    var vehicleChangeRequests by remember { mutableStateOf<List<VehicleChangeRequest>>(emptyList()) }
-    var adminNotifications by remember { mutableStateOf<List<AdminNotification>>(emptyList()) }
-
-    var notifTitle by remember { mutableStateOf("") }
-    var notifMessage by remember { mutableStateOf("") }
-    var notifTargetRole by remember { mutableStateOf("all") }
-
-    var isMaintenanceMode by remember { mutableStateOf(settings.maintenanceMode) }
-    var downtimeNotice by remember { mutableStateOf(settings.maintenanceNotice) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    var isRefreshing by remember { mutableStateOf(false) }
 
-    // Multi-page Tab Navigation State
-    val externalAdminTab by SessionManager.adminTab.collectAsState()
-    var currentTab by remember { mutableIntStateOf(externalAdminTab) }
-    LaunchedEffect(externalAdminTab) {
-        currentTab = externalAdminTab
-    }
-    val tabs = listOf(
-        "KYC Verification" to Icons.Default.VerifiedUser,
-        "User Governance" to Icons.Default.People,
-        "Voucher Studio" to Icons.Default.CardGiftcard,
-        "Cash Redeems" to Icons.Default.Payments,
-        "Fleet & System" to Icons.Default.Tune
-    )
-
-    // User Governance & KYC Sub-Filters
-    var userFilter by remember { mutableStateOf("all") }
+    var kycSearchQuery by remember { mutableStateOf("") }
     var kycFilter by remember { mutableStateOf("pending") }
 
-    // Proof Document Viewer State
     var proofProfileToView by remember { mutableStateOf<Profile?>(null) }
-
-    // Rejection Dialog State
     var showRejectKycDialog by remember { mutableStateOf(false) }
     var userToReject by remember { mutableStateOf<Profile?>(null) }
     var selectedRejectionReason by remember { mutableStateOf("Proof image is blurry or low quality") }
     var customRejectionReason by remember { mutableStateOf("") }
 
-    // New Voucher State
-    var showCreateVoucherDialog by remember { mutableStateOf(false) }
-    var vTitle by remember { mutableStateOf("") }
-    var vBrand by remember { mutableStateOf("") }
-    var vDesc by remember { mutableStateOf("") }
-    var vImageUrl by remember { mutableStateOf("https://images.unsplash.com/photo-1542838132-92c53300491e?w=400") }
-    var vCoinCost by remember { mutableStateOf("100") }
-
-    // Fulfill Voucher Dialog State
-    var showFulfillVoucherDialog by remember { mutableStateOf(false) }
-    var voucherToFulfill by remember { mutableStateOf<VoucherRedemption?>(null) }
-    var fulfillVoucherCodeInput by remember { mutableStateOf("") }
-    var fulfillVoucherNotesInput by remember { mutableStateOf("") }
-
-    fun refresh() {
+    fun refresh(showLoader: Boolean = true) {
         scope.launch {
+            if (showLoader) isRefreshing = true
             profiles = SupabaseClient.getAllProfiles()
-            slabs = SupabaseClient.getPricingSlabs()
             vouchers = SupabaseClient.getVouchers()
             cashRedemptions = SupabaseClient.getCashRedemptions()
             voucherRedemptions = SupabaseClient.getVoucherRedemptions()
-            vehicleChangeRequests = SupabaseClient.getVehicleChangeRequests()
-            adminNotifications = SupabaseClient.getAdminNotifications("admin")
+            isRefreshing = false
         }
     }
 
-    LaunchedEffect(Unit) {
-        refresh()
+    LaunchedEffect(Unit) { refresh(showLoader = true) }
+    LaunchedEffect(realtimeTick) {
+        if (realtimeTick > 0L) refresh(showLoader = false)
     }
 
     val pendingKycProfiles = profiles.filter { it.kycStatus != "verified" }
     val pendingCashCount = cashRedemptions.count { it.status == "waitlist" || it.status == "pending" }
     val pendingVoucherCount = voucherRedemptions.count { it.status == "waitlist" || it.status == "pending" }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // ==========================================
-        // 1. TOP 3D MASCOT HERO & LIQUID GLASS HEADER
-        // ==========================================
-        item {
-            Spacer(modifier = Modifier.height(6.dp))
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(Color(0xFF0F172A), Color(0xFF064E3B), Color(0xFF047857))
-                        )
+        // Top Super Admin Hero Header
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(Color(0xFF0F172A), Color(0xFF064E3B), Color(0xFF047857))
                     )
-                    .padding(18.dp)
-            ) {
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.16f)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.AdminPanelSettings, null, tint = LeafCoinGold, modifier = Modifier.size(26.dp))
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = "Super Admin Hub",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                Text(
-                                    text = "KYC Governance • Payouts • App Alerts",
-                                    color = Color.White.copy(alpha = 0.85f),
-                                    fontSize = 11.sp
-                                )
-                            }
-                        }
-                        StatusBadge(
-                            text = if (isMaintenanceMode) "MAINTENANCE" else "LIVE",
-                            color = if (isMaintenanceMode) CoralRed else EcoEmerald300,
-                            backgroundColor = Color.Black.copy(alpha = 0.35f)
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(14.dp))
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
-                            Text("PENDING KYC", color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
-                            Text("${pendingKycProfiles.size}", color = LeafCoinGold, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        }
-                        Column {
-                            Text("TOTAL USERS", color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
-                            Text("${profiles.size}", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        }
-                        Column {
-                            Text("CASH QUEUE", color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
-                            Text("$pendingCashCount", color = EcoEmerald300, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text("VOUCHERS", color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp)
-                            Text("$pendingVoucherCount", color = TechBlue, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        }
-                    }
-                }
-            }
-        }
-
-        // ==========================================
-        // 2. HORIZONTAL TAB NAVIGATION BAR (5 SUB-PAGES)
-        // ==========================================
-        item {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                items(tabs.size) { idx ->
-                    val (label, icon) = tabs[idx]
-                    val isSelected = currentTab == idx
-
-                    Surface(
-                        color = if (isSelected) EcoEmerald600 else Slate850,
-                        shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(
-                            1.dp,
-                            if (isSelected) EcoEmerald400 else CardBorder
-                        ),
-                        modifier = Modifier.clickable { currentTab = idx }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = label,
-                                tint = if (isSelected) Color.White else Slate400,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = label,
-                                fontSize = 12.sp,
-                                color = if (isSelected) Color.White else Slate300,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-
-                            // Notification dot for pending tasks
-                            if (idx == 0 && pendingKycProfiles.isNotEmpty()) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(LeafCoinGold)
-                                )
-                            } else if (idx == 3 && pendingCashCount > 0) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(LeafCoinGold)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (statusMessage != null) {
-            item {
-                StatusBadge(text = statusMessage!!, color = EcoEmerald400)
-            }
-        }
-
-        // =========================================================================
-        // TAB 0: KYC VERIFICATION DESK (SIMPLIFIED, FOCUSED)
-        // =========================================================================
-        if (currentTab == 0) {
-            item {
+                )
+                .statusBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 14.dp)
+        ) {
+            Column {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Identity Verification Desk",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "Super Admin Hub",
+                            style = MaterialTheme.typography.titleLarge,
                             color = Color.White,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${pendingKycProfiles.size} accounts awaiting approval. Review proof and approve instantly.",
+                            text = "KYC Governance, Users & System Control",
+                            color = Color.White.copy(alpha = 0.82f),
                             fontSize = 11.sp,
-                            color = Slate400
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        NotificationBellButton(
+                            unreadCount = unreadNotifCount,
+                            onClick = { SessionManager.openNotificationsInbox() }
+                        )
+                        IconButton(
+                            onClick = { refresh(showLoader = true) },
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.16f))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Refresh Admin Data",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        StatusBadge(
+                            text = if (settings.maintenanceMode) "MAINTENANCE" else "LIVE",
+                            color = if (settings.maintenanceMode) CoralRed else EcoEmerald300,
+                            backgroundColor = Color.Black.copy(alpha = 0.35f)
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Sub-filter: Pending vs All vs Verified
+                Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val kycOptions = listOf("pending" to "Needs Approval", "verified" to "Approved", "all" to "All")
-                    for ((k, label) in kycOptions) {
-                        val isSel = kycFilter == k
-                        Surface(
-                            color = if (isSel) EcoEmerald700 else Slate800,
-                            shape = RoundedCornerShape(8.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, if (isSel) EcoEmerald400 else CardBorder),
-                            modifier = Modifier.clickable { kycFilter = k }
+                    AdminHeroKpiTile(
+                        label = "PENDING KYC",
+                        value = "${pendingKycProfiles.size}",
+                        valueColor = LeafCoinGold,
+                        isHighlighted = true,
+                        modifier = Modifier.weight(1f),
+                        onClick = {}
+                    )
+                    AdminHeroKpiTile(
+                        label = "TOTAL USERS",
+                        value = "${profiles.size}",
+                        valueColor = Color.White,
+                        isHighlighted = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = onNavigateToUsers
+                    )
+                    AdminHeroKpiTile(
+                        label = "CASH QUEUE",
+                        value = "$pendingCashCount",
+                        valueColor = EcoEmerald300,
+                        isHighlighted = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = onNavigateToPayouts
+                    )
+                    AdminHeroKpiTile(
+                        label = "VOUCHERS",
+                        value = "$pendingVoucherCount",
+                        valueColor = Color(0xFF93C5FD),
+                        isHighlighted = false,
+                        modifier = Modifier.weight(1f),
+                        onClick = onNavigateToVouchers
+                    )
+                }
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Real-Page Navigation Quick Cards
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Admin Console Pages",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AdminPageShortcutCard(
+                            title = "Users & Passwords",
+                            subtitle = "${profiles.size} accounts",
+                            icon = Icons.Default.People,
+                            accent = TechBlue,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToUsers
+                        )
+                        AdminPageShortcutCard(
+                            title = "Vouchers & Store",
+                            subtitle = "${vouchers.size} cards · $pendingVoucherCount queue",
+                            icon = Icons.Default.CardGiftcard,
+                            accent = LeafCoinGold,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToVouchers
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AdminPageShortcutCard(
+                            title = "Cash Payouts",
+                            subtitle = "$pendingCashCount UPI pending",
+                            icon = Icons.Default.Payments,
+                            accent = EcoEmerald500,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToPayouts
+                        )
+                        AdminPageShortcutCard(
+                            title = "Alerts & System",
+                            subtitle = if (settings.maintenanceMode) "Maintenance ON" else "Maintenance OFF",
+                            icon = Icons.Default.Tune,
+                            accent = if (settings.maintenanceMode) CoralRed else Color(0xFFA855F7),
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToAlertsSystem
+                        )
+                    }
+                }
+            }
+
+            if (statusMessage != null) {
+                item {
+                    Surface(
+                        color = EcoEmerald600.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, EcoEmerald500.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = label,
-                                fontSize = 11.sp,
-                                color = if (isSel) Color.White else Slate400,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                text = statusMessage!!,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
                             )
+                            IconButton(onClick = { statusMessage = null }, modifier = Modifier.size(22.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                            }
                         }
                     }
                 }
             }
 
-            val targetKycList = when (kycFilter) {
+            if (isRefreshing) {
+                item {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = EcoEmerald500
+                    )
+                }
+            }
+
+            // Identity Verification Desk (KYC)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column {
+                        Text(
+                            text = "Identity Verification Desk",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "${pendingKycProfiles.size} accounts awaiting approval. Review proof and approve instantly.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = kycSearchQuery,
+                        onValueChange = { kycSearchQuery = it },
+                        placeholder = { Text("Search name, username, mobile, or district...", fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingIcon = {
+                            if (kycSearchQuery.isNotEmpty()) {
+                                IconButton(onClick = { kycSearchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear")
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val kycOptions = listOf(
+                            "pending" to "Needs Approval (${profiles.count { it.kycStatus != "verified" }})",
+                            "verified" to "Approved (${profiles.count { it.kycStatus == "verified" }})",
+                            "all" to "All (${profiles.size})"
+                        )
+                        for ((k, label) in kycOptions) {
+                            val isSel = kycFilter == k
+                            Surface(
+                                color = if (isSel) EcoEmerald600 else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (isSel) EcoEmerald500 else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier.clickable { kycFilter = k }
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val baseKycList = when (kycFilter) {
                 "pending" -> profiles.filter { it.kycStatus != "verified" }
                 "verified" -> profiles.filter { it.kycStatus == "verified" }
                 else -> profiles
+            }
+            val targetKycList = if (kycSearchQuery.isBlank()) baseKycList else {
+                baseKycList.filter {
+                    it.fullName.contains(kycSearchQuery, ignoreCase = true) ||
+                        (it.username?.contains(kycSearchQuery, ignoreCase = true) == true) ||
+                        it.mobile.contains(kycSearchQuery, ignoreCase = true) ||
+                        (it.district?.contains(kycSearchQuery, ignoreCase = true) == true)
+                }
             }
 
             if (targetKycList.isEmpty()) {
                 item {
                     LiquidGlassCard {
                         Text(
-                            text = "🎉 All verification requests have been processed! No pending KYC.",
-                            color = Slate300,
+                            text = if (kycSearchQuery.isNotBlank()) "No KYC profiles match \"$kycSearchQuery\"." else "All verification requests have been processed!",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp)
                         )
                     }
                 }
             } else {
-                items(targetKycList) { p ->
+                items(targetKycList, key = { it.id }) { p ->
                     LiquidGlassCard(
-                        highlightColor = if (p.kycStatus == "verified") EcoEmerald400 else LeafCoinGold
+                        highlightColor = if (p.kycStatus == "verified") EcoEmerald500 else LeafCoinGold
                     ) {
-                        // User Header Row
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                                 Box(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(CircleShape)
-                                        .background(EcoEmerald600.copy(alpha = 0.25f))
-                                        .border(1.dp, EcoEmerald400, CircleShape),
+                                        .background(EcoEmerald600.copy(alpha = 0.16f))
+                                        .border(1.dp, EcoEmerald500, CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = p.fullName.take(1).uppercase(),
-                                        color = Color.White,
+                                        color = MaterialTheme.colorScheme.primary,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 16.sp
                                     )
@@ -371,13 +431,17 @@ fun AdminDashboardScreen() {
                                     Text(
                                         text = p.fullName,
                                         style = MaterialTheme.typography.titleMedium,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.Bold
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = "@${p.username ?: p.mobile.takeLast(4)} • ${p.mobile}",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = Slate400
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -387,18 +451,21 @@ fun AdminDashboardScreen() {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 StatusBadge(
                                     text = p.kycStatus.uppercase(),
-                                    color = if (p.kycStatus == "verified") EcoEmerald400 else if (p.kycStatus == "rejected") CoralRed else LeafCoinGold
+                                    color = when (p.kycStatus) {
+                                        "verified" -> EcoEmerald600
+                                        "rejected" -> CoralRed
+                                        else -> LeafCoinGold
+                                    }
                                 )
                             }
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        // Document Specs Box
                         Surface(
-                            color = Slate800.copy(alpha = 0.8f),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(10.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, CardBorderBright),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -408,47 +475,48 @@ fun AdminDashboardScreen() {
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "ID: ${p.kycDocumentType?.uppercase() ?: "GOVERNMENT ID"} • ${p.kycDocumentNumber ?: "DOC-2026-SUBMITTED"}",
+                                        text = "ID: ${p.kycDocumentType?.uppercase() ?: "GOVERNMENT ID"} • ${p.kycDocumentNumber ?: "DOC-SUBMITTED"}",
                                         color = TechBlue,
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 12.sp
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
                                         text = "District: ${p.district ?: "Malappuram"}, Kerala",
-                                        color = Slate400,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 11.sp
                                     )
                                 }
-
-                                // Prominent "View Uploaded Proof" Button
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Button(
                                     onClick = { proofProfileToView = p },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Slate700),
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
                                     shape = RoundedCornerShape(8.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                 ) {
-                                    Icon(Icons.Default.Visibility, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                    Icon(Icons.Default.Visibility, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(14.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("View Proof", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text("View Proof", color = MaterialTheme.colorScheme.onPrimaryContainer, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        // Actions Row: Accept Button (Always Available), Reject Button, Block Button
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Primary ACCEPT & VERIFY KYC Button
                             Button(
                                 onClick = {
                                     scope.launch {
                                         SupabaseClient.updateUserStatus(p.id, "verified")
-                                        statusMessage = "✅ Successfully Approved & Verified KYC for ${p.fullName}!"
-                                        refresh()
+                                        val msg = "Approved & Verified KYC for ${p.fullName}"
+                                        statusMessage = msg
+                                        SessionManager.notifyEvent(context, "KYC Approved ✓", msg, PopupType.SUCCESS, pushNotification = true)
+                                        refresh(showLoader = false)
                                     }
                                 },
                                 modifier = Modifier.weight(1.3f),
@@ -459,14 +527,14 @@ fun AdminDashboardScreen() {
                                 Icon(Icons.Default.CheckCircle, null, tint = Color.White, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (p.kycStatus == "verified") "Re-Approve ✓" else "Accept KYC ✓",
+                                    text = if (p.kycStatus == "verified") "Re-Approve ✓" else "Accept ✓",
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 12.sp
+                                    fontSize = 12.sp,
+                                    maxLines = 1
                                 )
                             }
 
-                            // REJECT with Reason Button
                             Button(
                                 onClick = {
                                     userToReject = p
@@ -475,173 +543,948 @@ fun AdminDashboardScreen() {
                                     showRejectKycDialog = true
                                 },
                                 modifier = Modifier.weight(1f),
-                                colors = ButtonDefaults.buttonColors(containerColor = Slate800),
+                                colors = ButtonDefaults.buttonColors(containerColor = CoralRed.copy(alpha = 0.14f)),
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(vertical = 10.dp)
                             ) {
                                 Icon(Icons.Default.Cancel, null, tint = CoralRed, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Reject", color = CoralRed, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text("Reject", color = CoralRed, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
                             }
 
-                            // BLOCK BoxIcon
-                            IconButton(
-                                onClick = {
-                                    scope.launch {
-                                        SupabaseClient.updateUserStatus(p.id, "blocked")
-                                        statusMessage = "Blocked account for ${p.fullName}."
-                                        refresh()
-                                    }
-                                },
-                                modifier = Modifier.size(38.dp)
+                            if (p.id != currentAdmin?.id && p.role != "admin") {
+                                IconButton(
+                                    onClick = {
+                                        scope.launch {
+                                            val next = if (p.accountStatus == "blocked") "active" else "blocked"
+                                            SupabaseClient.updateUserStatus(p.id, next)
+                                            statusMessage = if (next == "blocked") "Blocked account for ${p.fullName}." else "Unblocked ${p.fullName}."
+                                            refresh(showLoader = false)
+                                        }
+                                    },
+                                    modifier = Modifier.size(38.dp)
+                                ) {
+                                    BoxIcon(
+                                        icon = Icons.Default.Block,
+                                        contentDescription = "Toggle Block",
+                                        boxColor = CoralRed.copy(alpha = 0.15f),
+                                        iconColor = CoralRed,
+                                        borderColor = CoralRed.copy(alpha = 0.35f),
+                                        size = 36.dp,
+                                        iconSize = 18.dp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (proofProfileToView != null) {
+        val target = proofProfileToView!!
+        ProofViewerDialog(
+            profile = target,
+            onDismiss = { proofProfileToView = null },
+            onApprove = {
+                scope.launch {
+                    SupabaseClient.updateUserStatus(target.id, "verified")
+                    statusMessage = "Successfully Verified KYC for ${target.fullName}!"
+                    proofProfileToView = null
+                    refresh(showLoader = false)
+                }
+            },
+            onReject = {
+                userToReject = target
+                selectedRejectionReason = "Proof image is blurry or low quality"
+                customRejectionReason = ""
+                proofProfileToView = null
+                showRejectKycDialog = true
+            }
+        )
+    }
+
+    if (showRejectKycDialog && userToReject != null) {
+        val u = userToReject!!
+        val presetReasons = listOf(
+            "Proof image is blurry or low quality",
+            "Document name does not match profile",
+            "Upload real proper official proof",
+            "Expired identification document",
+            "Vehicle registration plate mismatch"
+        )
+
+        AlertDialog(
+            onDismissRequest = { showRejectKycDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Warning, null, tint = CoralRed)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Reject Verification for ${u.fullName}", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column {
+                    Text(text = "Specify rejection reason (user sees this in Profile to reapply):", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    presetReasons.forEach { reason ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedRejectionReason = reason }
+                                .padding(vertical = 4.dp)
+                        ) {
+                            RadioButton(
+                                selected = selectedRejectionReason == reason,
+                                onClick = { selectedRejectionReason = reason },
+                                colors = RadioButtonDefaults.colors(selectedColor = CoralRed)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(reason, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = customRejectionReason,
+                        onValueChange = { customRejectionReason = it },
+                        label = { Text("Or Type Custom Reason") },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralRed),
+                    onClick = {
+                        val finalReason = if (customRejectionReason.isNotBlank()) customRejectionReason else selectedRejectionReason
+                        scope.launch {
+                            SupabaseClient.updateUserStatus(u.id, "rejected", finalReason)
+                            val msg = "Rejected KYC for ${u.fullName}: $finalReason"
+                            statusMessage = msg
+                            SessionManager.showPopup("KYC Rejected", msg, PopupType.WARNING)
+                            showRejectKycDialog = false
+                            refresh(showLoader = false)
+                        }
+                    }
+                ) {
+                    Text("Confirm Rejection", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRejectKycDialog = false }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+}
+
+// =========================================================================
+// PAGE 2: USERS & PASSWORDS GOVERNANCE SCREEN
+// =========================================================================
+@Composable
+fun AdminUsersScreen(onBack: () -> Unit) {
+    val currentAdmin by SessionManager.currentProfile.collectAsState()
+    val realtimeTick by SessionManager.realtimeTick.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    var profiles by remember { mutableStateOf<List<Profile>>(emptyList()) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    var userSearchQuery by remember { mutableStateOf("") }
+    var userFilter by remember { mutableStateOf("all") }
+
+    var userToDeleteConfirm by remember { mutableStateOf<Profile?>(null) }
+    var showAddUserDialog by remember { mutableStateOf(false) }
+    var addUserFullName by remember { mutableStateOf("") }
+    var addUserUsername by remember { mutableStateOf("") }
+    var addUserMobile by remember { mutableStateOf("") }
+    var addUserEmail by remember { mutableStateOf("") }
+    var addUserPassword by remember { mutableStateOf("") }
+    var addUserShowPass by remember { mutableStateOf(false) }
+    var addUserRole by remember { mutableStateOf("user") }
+    var addUserDistrict by remember { mutableStateOf("Malappuram") }
+    var addUserAutoVerify by remember { mutableStateOf(true) }
+    var addUserError by remember { mutableStateOf<String?>(null) }
+    var addUserDistrictExpanded by remember { mutableStateOf(false) }
+
+    var userForPasswordChange by remember { mutableStateOf<Profile?>(null) }
+    var changePassInput by remember { mutableStateOf("") }
+    var changePassVisible by remember { mutableStateOf(false) }
+
+    fun refresh(showLoader: Boolean = true) {
+        scope.launch {
+            if (showLoader) isRefreshing = true
+            profiles = SupabaseClient.getAllProfiles()
+            isRefreshing = false
+        }
+    }
+
+    LaunchedEffect(Unit) { refresh(showLoader = true) }
+    LaunchedEffect(realtimeTick) {
+        if (realtimeTick > 0L) refresh(showLoader = false)
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            EcoTopAppBar(
+                title = "Users & Passwords",
+                subtitle = "${profiles.size} registered accounts",
+                onBack = onBack,
+                actions = {
+                    IconButton(onClick = { refresh(showLoader = true) }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = EcoEmerald500, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            addUserFullName = ""
+                            addUserUsername = ""
+                            addUserMobile = ""
+                            addUserEmail = ""
+                            addUserPassword = ""
+                            addUserRole = "user"
+                            addUserDistrict = "Malappuram"
+                            addUserAutoVerify = true
+                            addUserError = null
+                            showAddUserDialog = true
+                        },
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Icon(Icons.Default.PersonAdd, contentDescription = "Add User", tint = EcoEmerald500, modifier = Modifier.size(20.dp))
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .clipToBounds()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (isRefreshing) {
+                item {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                        color = EcoEmerald500
+                    )
+                }
+            }
+
+            if (statusMessage != null) {
+                item {
+                    Surface(
+                        color = EcoEmerald600.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, EcoEmerald500.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(statusMessage!!, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { statusMessage = null }, modifier = Modifier.size(22.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Account Governance",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Create users, reset passwords, or block accounts.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                addUserFullName = ""
+                                addUserUsername = ""
+                                addUserMobile = ""
+                                addUserEmail = ""
+                                addUserPassword = ""
+                                addUserRole = "user"
+                                addUserDistrict = "Malappuram"
+                                addUserAutoVerify = true
+                                addUserError = null
+                                showAddUserDialog = true
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Icon(Icons.Default.PersonAdd, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Add User", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = userSearchQuery,
+                        onValueChange = { userSearchQuery = it },
+                        placeholder = { Text("Search users by name, @username, or mobile...", fontSize = 12.sp) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                        trailingIcon = {
+                            if (userSearchQuery.isNotEmpty()) {
+                                IconButton(onClick = { userSearchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Clear")
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val roles = listOf(
+                            "all" to "All (${profiles.size})",
+                            "user" to "Citizens (${profiles.count { it.role == "user" }})",
+                            "agent" to "Agents (${profiles.count { it.role == "agent" }})",
+                            "company" to "Companies (${profiles.count { it.role == "company" }})",
+                            "admin" to "Admins (${profiles.count { it.role == "admin" }})"
+                        )
+                        items(roles) { (rKey, rLabel) ->
+                            val isSel = userFilter == rKey
+                            Surface(
+                                color = if (isSel) TechBlue else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, if (isSel) TechBlue else MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.clickable { userFilter = rKey }
                             ) {
-                                BoxIcon(
-                                    icon = Icons.Default.Block,
-                                    boxColor = CoralRed.copy(alpha = 0.15f),
-                                    iconColor = CoralRed,
-                                    size = 36.dp,
-                                    iconSize = 18.dp
+                                Text(
+                                    text = rLabel,
+                                    fontSize = 11.sp,
+                                    color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                                 )
                             }
                         }
                     }
                 }
             }
-        }
 
-        // =========================================================================
-        // TAB 1: USER GOVERNANCE (MEMBERS & MODERATION)
-        // =========================================================================
-        if (currentTab == 1) {
-            item {
-                Text(
-                    text = "Platform Users & Account Governance",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Manage citizens, pickup agents, and recycling companies.",
-                    fontSize = 11.sp,
-                    color = Slate400
-                )
-                Spacer(modifier = Modifier.height(10.dp))
+            val roleFiltered = if (userFilter == "all") profiles else profiles.filter { it.role == userFilter }
+            val targetUsers = if (userSearchQuery.isBlank()) roleFiltered else {
+                roleFiltered.filter {
+                    it.fullName.contains(userSearchQuery, ignoreCase = true) ||
+                        (it.username?.contains(userSearchQuery, ignoreCase = true) == true) ||
+                        it.mobile.contains(userSearchQuery, ignoreCase = true)
+                }
+            }
 
-                // Role Selector Chips
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val roles = listOf("all" to "All (${profiles.size})", "user" to "Citizens", "agent" to "Agents", "company" to "Companies", "admin" to "Admins")
-                    items(roles) { (rKey, rLabel) ->
-                        val isSel = userFilter == rKey
-                        Surface(
-                            color = if (isSel) TechBlue else Slate800,
-                            shape = RoundedCornerShape(8.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, if (isSel) Color.White else CardBorder),
-                            modifier = Modifier.clickable { userFilter = rKey }
+            if (targetUsers.isEmpty()) {
+                item {
+                    LiquidGlassCard {
+                        Text(
+                            text = "No accounts found matching your filter.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            modifier = Modifier.fillMaxWidth(),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                items(targetUsers, key = { it.id }) { p ->
+                    val isSelf = p.id == currentAdmin?.id
+                    LiquidGlassCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = rLabel,
-                                fontSize = 11.sp,
-                                color = if (isSel) Color.White else Slate400,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = p.fullName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (isSelf) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        StatusBadge(text = "YOU", color = TechBlue)
+                                    }
+                                }
+                                Text(
+                                    text = "@${p.username ?: "-"} • ${p.mobile} • ${p.role.uppercase()} • ${p.district ?: "Malappuram"}",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            StatusBadge(
+                                text = p.accountStatus.uppercase(),
+                                color = if (p.accountStatus == "blocked" || p.accountStatus == "banned") CoralRed else EcoEmerald600
                             )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    changePassInput = ""
+                                    changePassVisible = false
+                                    userForPasswordChange = p
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = TechBlue.copy(alpha = 0.14f)),
+                                modifier = Modifier.weight(1.2f),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Default.Key, null, tint = TechBlue, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Password", color = TechBlue, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+
+                            if (!isSelf) {
+                                Button(
+                                    onClick = {
+                                        val nextStatus = if (p.accountStatus == "blocked") "active" else "blocked"
+                                        scope.launch {
+                                            SupabaseClient.updateUserStatus(p.id, nextStatus)
+                                            val msg = "Updated status for ${p.fullName} to ${nextStatus.uppercase()}"
+                                            statusMessage = msg
+                                            SessionManager.showPopup(
+                                                if (nextStatus == "blocked") "Account Blocked" else "Account Unblocked",
+                                                msg,
+                                                if (nextStatus == "blocked") PopupType.WARNING else PopupType.SUCCESS
+                                            )
+                                            refresh(showLoader = false)
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (p.accountStatus == "blocked") EcoEmerald600.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        text = if (p.accountStatus == "blocked") "Unblock" else "Block",
+                                        color = if (p.accountStatus == "blocked") EcoEmerald600 else CoralRed,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+
+                                Button(
+                                    onClick = { userToDeleteConfirm = p },
+                                    colors = ButtonDefaults.buttonColors(containerColor = CoralRed.copy(alpha = 0.14f)),
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                ) {
+                                    Text("Delete", color = CoralRed, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
             }
+        }
+    }
 
-            val targetUsers = if (userFilter == "all") profiles else profiles.filter { it.role == userFilter }
+    if (userToDeleteConfirm != null) {
+        val target = userToDeleteConfirm!!
+        AlertDialog(
+            onDismissRequest = { userToDeleteConfirm = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.DeleteForever, contentDescription = null, tint = CoralRed)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Delete Account?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Text(
+                    text = "Permanently delete ${target.fullName} (@${target.username ?: target.mobile})? This action cannot be undone.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralRed),
+                    onClick = {
+                        userToDeleteConfirm = null
+                        scope.launch {
+                            SupabaseClient.deleteProfile(target.id)
+                            val msg = "Deleted account for ${target.fullName}."
+                            statusMessage = msg
+                            SessionManager.showPopup("Account Deleted", msg, PopupType.INFO)
+                            refresh(showLoader = false)
+                        }
+                    }
+                ) {
+                    Text("Delete Permanently", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { userToDeleteConfirm = null }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
 
-            items(targetUsers) { p ->
-                LiquidGlassCard {
+    if (showAddUserDialog) {
+        val clean10 = addUserMobile.filter { it.isDigit() }.let { d ->
+            if (d.length == 12 && d.startsWith("91")) d.drop(2) else d
+        }
+        val canCreateUser = addUserFullName.isNotBlank() &&
+            addUserUsername.trim().length >= 3 &&
+            clean10.length == 10 &&
+            addUserPassword.length >= 6
+
+        AlertDialog(
+            onDismissRequest = { showAddUserDialog = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.PersonAdd, contentDescription = null, tint = EcoEmerald500)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Add New User Account", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 430.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = addUserFullName,
+                        onValueChange = { addUserFullName = it; addUserError = null },
+                        label = { Text("Full Name *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = addUserUsername,
+                        onValueChange = { addUserUsername = it.lowercase().filter { ch -> ch.isLetterOrDigit() || ch == '_' }; addUserError = null },
+                        label = { Text("Username * (min 3 chars)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = addUserMobile,
+                        onValueChange = { addUserMobile = it.filter { ch -> ch.isDigit() || ch == '+' }.take(13); addUserError = null },
+                        label = { Text("10-Digit Mobile *") },
+                        placeholder = { Text("e.g. 9876543210") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = addUserEmail,
+                        onValueChange = { addUserEmail = it.trim(); addUserError = null },
+                        label = { Text("Email (Optional)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = addUserPassword,
+                        onValueChange = { addUserPassword = it; addUserError = null },
+                        label = { Text("Initial Password * (min 6 chars)") },
+                        visualTransformation = if (addUserShowPass) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { addUserShowPass = !addUserShowPass }) {
+                                Icon(
+                                    imageVector = if (addUserShowPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = "Toggle Password"
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Text("Account Role", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("user" to "Citizen", "agent" to "Agent", "company" to "Company", "admin" to "Admin").forEach { (rCode, rName) ->
+                            val selected = addUserRole == rCode
+                            Surface(
+                                color = if (selected) EcoEmerald600 else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { addUserRole = rCode }
+                            ) {
+                                Text(
+                                    text = rName,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(vertical = 7.dp),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = addUserDistrict,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("District") },
+                            trailingIcon = {
+                                IconButton(onClick = { addUserDistrictExpanded = true }) {
+                                    Icon(Icons.Default.ArrowDropDown, contentDescription = "Select District")
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { addUserDistrictExpanded = true }
+                        )
+                        DropdownMenu(
+                            expanded = addUserDistrictExpanded,
+                            onDismissRequest = { addUserDistrictExpanded = false }
+                        ) {
+                            KeralaDistricts.forEach { dist ->
+                                DropdownMenuItem(
+                                    text = { Text(dist) },
+                                    onClick = {
+                                        addUserDistrict = dist
+                                        addUserDistrictExpanded = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text(text = p.fullName, style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
-                            Text(text = "${p.mobile} • ${p.role.uppercase()} • District: ${p.district ?: "Malappuram"}", color = Slate400, fontSize = 11.sp)
-                        }
-                        StatusBadge(
-                            text = (p.accountStatus ?: "ACTIVE").uppercase(),
-                            color = if (p.accountStatus == "blocked" || p.accountStatus == "banned") CoralRed else EcoEmerald400
+                        Text("Pre-verify KYC", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                        Switch(
+                            checked = addUserAutoVerify,
+                            onCheckedChange = { addUserAutoVerify = it },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = EcoEmerald600)
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
+                    if (addUserError != null) {
+                        Text(addUserError!!, color = CoralRed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = canCreateUser,
+                    colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                    onClick = {
+                        scope.launch {
+                            val uname = addUserUsername.trim()
+                            val formattedMob = "+91$clean10"
+                            val dupU = SupabaseClient.findProfileByUsername(uname)
+                            val dupM = SupabaseClient.findProfileByMobile(formattedMob)
+                            if (dupU != null) {
+                                addUserError = "Username @$uname already exists."
+                                return@launch
+                            }
+                            if (dupM != null) {
+                                addUserError = "Mobile $formattedMob is already registered."
+                                return@launch
+                            }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                val nextStatus = if (p.accountStatus == "blocked") "active" else "blocked"
-                                scope.launch {
-                                    SupabaseClient.updateUserStatus(p.id, nextStatus)
-                                    statusMessage = "Updated status for ${p.fullName} to $nextStatus"
-                                    refresh()
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Slate800),
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
-                            Text(
-                                text = if (p.accountStatus == "blocked") "Unblock" else "Block",
-                                color = if (p.accountStatus == "blocked") EcoEmerald400 else CoralRed,
-                                fontSize = 11.sp
+                            val newId = UUID.randomUUID().toString()
+                            val newProfile = Profile(
+                                id = newId,
+                                username = uname,
+                                mobile = formattedMob,
+                                fullName = addUserFullName.trim(),
+                                email = addUserEmail.trim().ifBlank { null },
+                                passwordHash = addUserPassword,
+                                role = addUserRole,
+                                kycStatus = if (addUserAutoVerify) "verified" else "pending",
+                                district = addUserDistrict,
+                                defaultAddress = "$addUserDistrict, Kerala",
+                                pincode = if (addUserDistrict == "Malappuram") "676505" else "682001",
+                                referralCode = "ECO-" + (1000..9999).random(),
+                                leafCoins = 50
                             )
-                        }
+                            val agentDet = if (addUserRole == "agent") {
+                                AgentDetails(
+                                    agentId = newId,
+                                    vehicleNumber = "KL-10-ECO-${(1000..9999).random()}",
+                                    assignedZones = listOf("676505", "682001", "682030"),
+                                    allowedDays = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat"),
+                                    averageRating = 5.0,
+                                    totalRatings = 1,
+                                    isAvailable = true
+                                )
+                            } else null
+                            val compDet = if (addUserRole == "company") {
+                                CompanyDetails(
+                                    companyId = newId,
+                                    companyName = addUserFullName.trim(),
+                                    gstNumber = "ADMIN-ADDED"
+                                )
+                            } else null
 
-                        Button(
-                            onClick = {
-                                scope.launch {
-                                    SupabaseClient.deleteProfile(p.id)
-                                    statusMessage = "Deleted account for ${p.fullName}."
-                                    refresh()
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = CoralRed.copy(alpha = 0.2f)),
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(8.dp)
+                            SupabaseClient.createProfile(newProfile, agentDet, compDet)
+                            showAddUserDialog = false
+                            val msg = "Created ${newProfile.role.uppercase()} account for ${newProfile.fullName} (@$uname)."
+                            statusMessage = msg
+                            SessionManager.showPopup("User Added ✓", msg, PopupType.SUCCESS)
+                            refresh(showLoader = false)
+                        }
+                    }
+                ) {
+                    Text("Create User", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddUserDialog = false }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+
+    if (userForPasswordChange != null) {
+        val target = userForPasswordChange!!
+        AlertDialog(
+            onDismissRequest = { userForPasswordChange = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Key, contentDescription = null, tint = TechBlue)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Change Password", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${target.fullName} (@${target.username ?: target.mobile})",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "Enter a new password (minimum 6 characters) for this user account.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                    OutlinedTextField(
+                        value = changePassInput,
+                        onValueChange = { changePassInput = it },
+                        label = { Text("New Password *") },
+                        visualTransformation = if (changePassVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { changePassVisible = !changePassVisible }) {
+                                Icon(
+                                    imageVector = if (changePassVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = "Toggle Password"
+                                )
+                            }
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (changePassInput.isNotEmpty() && changePassInput.length < 6) {
+                        Text("Minimum 6 characters required", color = CoralRed, fontSize = 11.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = changePassInput.length >= 6,
+                    colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                    onClick = {
+                        val newPass = changePassInput
+                        userForPasswordChange = null
+                        scope.launch {
+                            SupabaseClient.updateUserPassword(target.id, newPass)
+                            val msg = "Password updated for ${target.fullName} (@${target.username ?: target.mobile})."
+                            statusMessage = msg
+                            SessionManager.showPopup("Password Changed ✓", msg, PopupType.SUCCESS)
+                            refresh(showLoader = false)
+                        }
+                    }
+                ) {
+                    Text("Update Password", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { userForPasswordChange = null }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+}
+
+// =========================================================================
+// PAGE 3: VOUCHER STUDIO & REDEMPTIONS SCREEN
+// =========================================================================
+@Composable
+fun AdminVouchersScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val realtimeTick by SessionManager.realtimeTick.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    var vouchers by remember { mutableStateOf<List<EcoVoucher>>(emptyList()) }
+    var voucherRedemptions by remember { mutableStateOf<List<VoucherRedemption>>(emptyList()) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    var showCreateVoucherDialog by remember { mutableStateOf(false) }
+    var vTitle by remember { mutableStateOf("") }
+    var vBrand by remember { mutableStateOf("") }
+    var vDesc by remember { mutableStateOf("") }
+    var vImageUrl by remember { mutableStateOf("https://images.unsplash.com/photo-1542838132-92c53300491e?w=400") }
+    var vCoinCost by remember { mutableStateOf("100") }
+
+    var showFulfillVoucherDialog by remember { mutableStateOf(false) }
+    var voucherToFulfill by remember { mutableStateOf<VoucherRedemption?>(null) }
+    var fulfillVoucherCodeInput by remember { mutableStateOf("") }
+    var fulfillVoucherNotesInput by remember { mutableStateOf("") }
+
+    fun refresh(showLoader: Boolean = true) {
+        scope.launch {
+            if (showLoader) isRefreshing = true
+            vouchers = SupabaseClient.getVouchers()
+            voucherRedemptions = SupabaseClient.getVoucherRedemptions()
+            isRefreshing = false
+        }
+    }
+
+    LaunchedEffect(Unit) { refresh(showLoader = true) }
+    LaunchedEffect(realtimeTick) {
+        if (realtimeTick > 0L) refresh(showLoader = false)
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            EcoTopAppBar(
+                title = "Vouchers & Store",
+                subtitle = "${vouchers.size} partner cards",
+                onBack = onBack,
+                actions = {
+                    IconButton(onClick = { refresh(showLoader = true) }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = EcoEmerald500, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(onClick = { showCreateVoucherDialog = true }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.AddCircleOutline, contentDescription = "New Voucher", tint = EcoEmerald500, modifier = Modifier.size(20.dp))
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .clipToBounds()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (isRefreshing) {
+                item {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                        color = EcoEmerald500
+                    )
+                }
+            }
+
+            if (statusMessage != null) {
+                item {
+                    Surface(
+                        color = EcoEmerald600.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, EcoEmerald500.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Delete", color = CoralRed, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            Text(statusMessage!!, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { statusMessage = null }, modifier = Modifier.size(22.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // =========================================================================
-        // TAB 2: VOUCHER STUDIO & FLIPPABLE CARDS
-        // =========================================================================
-        if (currentTab == 2) {
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Voucher Studio & Card Vault",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onBackground,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Tap any card below to preview the 3D flippable barcode model.",
+                            text = "Tap any card below to preview the 3D flippable card.",
                             fontSize = 11.sp,
-                            color = Slate400
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Button(
                         onClick = { showCreateVoucherDialog = true },
                         colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
                         shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Icon(Icons.Default.Add, null, tint = Color.White, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -655,14 +1498,15 @@ fun AdminDashboardScreen() {
                     LiquidGlassCard {
                         Text(
                             text = "No active vouchers. Tap '+ New Voucher' to create your first partner voucher.",
-                            color = Slate400,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp,
-                            modifier = Modifier.padding(14.dp)
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
             } else {
-                items(vouchers) { v ->
+                items(vouchers, key = { it.id }) { v ->
                     FlippableVoucherCard(
                         voucher = v,
                         modifier = Modifier.fillMaxWidth()
@@ -670,42 +1514,38 @@ fun AdminDashboardScreen() {
                 }
             }
 
-            // User Voucher Redemptions Waiting List
             item {
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "🎟️ User Voucher Redemptions Waiting List",
+                    text = "User Voucher Redemptions Waiting List",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onBackground,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Review user voucher claims, enter digital code & push to user wallet/email",
+                    text = "Review user voucher claims, enter digital code & push to user wallet",
                     fontSize = 11.sp,
-                    color = Slate400
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
 
             if (voucherRedemptions.isEmpty()) {
                 item {
-                    Surface(
-                        color = Slate850,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+                    LiquidGlassCard {
                         Text(
                             text = "No voucher redemption requests in waiting list.",
-                            color = Slate400,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp,
-                            modifier = Modifier.padding(14.dp)
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
             } else {
-                items(voucherRedemptions) { red ->
+                items(voucherRedemptions, key = { it.id }) { red ->
                     val isPending = red.status == "waitlist" || red.status == "pending"
                     LiquidGlassCard(
-                        highlightColor = if (isPending) LeafCoinGold else EcoEmerald400
+                        highlightColor = if (isPending) LeafCoinGold else EcoEmerald500
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -716,7 +1556,7 @@ fun AdminDashboardScreen() {
                                 Text(
                                     text = "${red.voucherTitle} • ${red.brandName}",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
@@ -728,21 +1568,22 @@ fun AdminDashboardScreen() {
                                 Text(
                                     text = "Paid: ${red.coinCost} Coins (Worth ₹${red.coinCost / 10})",
                                     color = LeafCoinGold,
-                                    fontSize = 11.sp
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                                 if (red.voucherDetails != null) {
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
                                         text = "Issued Code: ${red.voucherDetails}",
-                                        color = EcoEmerald400,
+                                        color = EcoEmerald600,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
                             StatusBadge(
-                                text = if (isPending) "WAITING LIST ⏳" else "FULFILLED ✓",
-                                color = if (isPending) LeafCoinGold else EcoEmerald400
+                                text = if (isPending) "WAITING LIST" else "FULFILLED ✓",
+                                color = if (isPending) LeafCoinGold else EcoEmerald600
                             )
                         }
 
@@ -762,398 +1603,49 @@ fun AdminDashboardScreen() {
                             ) {
                                 Icon(Icons.Default.Send, null, tint = Color.White, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Issue Code & Push to User Wallet ✉️", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text("Issue Code & Push to User Wallet", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
                     }
                 }
             }
         }
-
-        // =========================================================================
-        // TAB 3: CASH REDEEMS & UPI SETTLEMENT DESK
-        // =========================================================================
-        if (currentTab == 3) {
-            item {
-                Text(
-                    text = "💳 Coin-to-Cash UPI Settlement Desk",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Verify user UPI IDs and approve direct wallet cash payouts (10 Coins = ₹1).",
-                    fontSize = 11.sp,
-                    color = Slate400
-                )
-            }
-
-            if (cashRedemptions.isEmpty()) {
-                item {
-                    LiquidGlassCard {
-                        Text(
-                            text = "No pending cash redemption requests in queue.",
-                            color = Slate400,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(14.dp)
-                        )
-                    }
-                }
-            } else {
-                items(cashRedemptions) { red ->
-                    val isPending = red.status != "completed"
-                    LiquidGlassCard(
-                        highlightColor = if (isPending) LeafCoinGold else EcoEmerald400
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column {
-                                Text(
-                                    text = "₹${red.cashAmount.toInt()} • ${red.holderName}",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "UPI ID: ${red.upiId} • ${red.coinsAmount} Coins",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TechBlue,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            StatusBadge(
-                                text = if (red.status == "completed") "SETTLED ✓" else "WAITLIST",
-                                color = if (red.status == "completed") EcoEmerald400 else LeafCoinGold
-                            )
-                        }
-
-                        if (isPending) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Button(
-                                colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(vertical = 8.dp),
-                                onClick = {
-                                    scope.launch {
-                                        SupabaseClient.updateCashRedemptionStatus(red.id, "completed")
-                                        statusMessage = "Settlement completed for ${red.holderName} (UPI: ${red.upiId})!"
-                                        refresh()
-                                    }
-                                }
-                            ) {
-                                Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Verify UPI & Mark Settled ✓", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // =========================================================================
-        // TAB 4: FLEET & SYSTEM SETTINGS
-        // =========================================================================
-        if (currentTab == 4) {
-            // Admin Push Notifications Broadcast Studio
-            item {
-                Text(
-                    text = "🔔 App Alert Broadcast",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Send instant App Alerts & announcements to EcoVision users, agents, or companies.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                LiquidGlassCard {
-                    OutlinedTextField(
-                        value = notifTitle,
-                        onValueChange = { notifTitle = it },
-                        label = { Text("Notification Title *") },
-                        placeholder = { Text("e.g. Double Coins Weekend!") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = notifMessage,
-                        onValueChange = { notifMessage = it },
-                        label = { Text("Message Body *") },
-                        placeholder = { Text("Recycle dry plastic & cardboard today to earn 2x Coins!") },
-                        modifier = Modifier.fillMaxWidth(),
-                        maxLines = 3
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text("Target Audience", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        listOf("all" to "All", "user" to "Citizens", "agent" to "Agents", "company" to "Buyers").forEach { (roleCode, label) ->
-                            val selected = notifTargetRole == roleCode
-                            Surface(
-                                color = if (selected) EcoEmerald600 else MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable { notifTargetRole = roleCode }
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(vertical = 7.dp),
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                )
-                            }
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
-                    EcoButton(
-                        text = "Send Push Notification",
-                        icon = Icons.Default.NotificationsActive,
-                        enabled = notifTitle.isNotBlank() && notifMessage.isNotBlank(),
-                        onClick = {
-                            scope.launch {
-                                val newNotif = AdminNotification(
-                                    id = UUID.randomUUID().toString(),
-                                    title = notifTitle.trim(),
-                                    message = notifMessage.trim(),
-                                    targetRole = notifTargetRole,
-                                    createdAt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
-                                )
-                                SupabaseClient.sendAdminNotification(newNotif)
-                                NotificationHelper.showPushNotification(context, newNotif.title, newNotif.message)
-                                statusMessage = "Push notification broadcast to ${notifTargetRole.uppercase()}!"
-                                notifTitle = ""
-                                notifMessage = ""
-                                refresh()
-                            }
-                        }
-                    )
-
-                    if (adminNotifications.isNotEmpty()) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text("Recent Broadcasts (${adminNotifications.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                        adminNotifications.take(3).forEach { n ->
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(modifier = Modifier.padding(8.dp)) {
-                                    Text("${n.title} • [${n.targetRole.uppercase()}]", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = EcoEmerald400)
-                                    Text(n.message, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Vehicle Requests
-            item {
-                Text(
-                    text = "🚚 Agent Vehicle Change Requests",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Inspect new vehicle plate and photo; photo is purged upon approval.",
-                    fontSize = 11.sp,
-                    color = Slate400
-                )
-            }
-
-            if (vehicleChangeRequests.isEmpty()) {
-                item {
-                    LiquidGlassCard {
-                        Text(
-                            text = "No pending vehicle change requests.",
-                            color = Slate400,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(14.dp)
-                        )
-                    }
-                }
-            } else {
-                items(vehicleChangeRequests) { req ->
-                    LiquidGlassCard {
-                        Text(text = "New Vehicle: ${req.newVehicleNumber}", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
-                        Text(text = "Previous: ${req.oldVehicleNumber ?: "Not recorded"}", color = Slate400, fontSize = 11.sp)
-                        if (req.vehiclePhotoUrl != null) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            AsyncImage(
-                                model = req.vehiclePhotoUrl,
-                                contentDescription = "Vehicle Photo",
-                                modifier = Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(8.dp)),
-                                contentScale = ContentScale.Crop
-                            )
-                        }
-
-                        if (req.status == "pending") {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(
-                                    colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    onClick = {
-                                        scope.launch {
-                                            SupabaseClient.reviewVehicleChangeRequest(req.id, req.agentId, req.newVehicleNumber, "approved")
-                                            statusMessage = "Approved vehicle change to ${req.newVehicleNumber}!"
-                                            refresh()
-                                        }
-                                    }
-                                ) {
-                                    Text("Approve ✓", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
-                                }
-                                Button(
-                                    colors = ButtonDefaults.buttonColors(containerColor = Slate800),
-                                    modifier = Modifier.weight(1f),
-                                    shape = RoundedCornerShape(8.dp),
-                                    onClick = {
-                                        scope.launch {
-                                            SupabaseClient.reviewVehicleChangeRequest(req.id, req.agentId, req.newVehicleNumber, "rejected", "Details mismatch")
-                                            statusMessage = "Rejected vehicle change."
-                                            refresh()
-                                        }
-                                    }
-                                ) {
-                                    Text("Reject", color = CoralRed, fontSize = 11.sp)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Maintenance Switch
-            item {
-                Spacer(modifier = Modifier.height(14.dp))
-                LiquidGlassCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(text = "Maintenance Mode Switch", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
-                            Text(text = "Redirect non-admin users to maintenance screen", color = Slate400, fontSize = 11.sp)
-                        }
-                        Switch(
-                            checked = isMaintenanceMode,
-                            onCheckedChange = { chk ->
-                                isMaintenanceMode = chk
-                                scope.launch {
-                                    val updated = settings.copy(maintenanceMode = chk, maintenanceNotice = downtimeNotice)
-                                    SupabaseClient.updatePlatformSettings(updated)
-                                    SessionManager.updateSettings(updated)
-                                    statusMessage = if (chk) "Maintenance mode enabled!" else "Platform reopened to all users!"
-                                }
-                            },
-                            colors = SwitchDefaults.colors(checkedThumbColor = CoralRed, checkedTrackColor = CoralRed.copy(alpha = 0.3f))
-                        )
-                    }
-                }
-            }
-
-            // Dynamic Slabs
-            item {
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(text = "Dynamic Pricing Slabs Engine", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-
-            items(slabs) { slab ->
-                LiquidGlassCard {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Column {
-                            Text(text = "${slab.categoryId.replace("_", " ").uppercase()} • ${slab.tierName}", color = Color.White, fontWeight = FontWeight.Bold)
-                            Text(text = "Range: ${slab.minKg} kg to ${slab.maxKg ?: "Infinity"} kg", color = Slate400, fontSize = 11.sp)
-                        }
-                        Text(text = "₹${slab.ratePerKg}/kg", color = EcoEmerald400, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    }
-                }
-            }
-        }
-
-        item { Spacer(modifier = Modifier.height(30.dp)) }
     }
 
-    // ==========================================
-    // MODAL 1: PROOF DOCUMENT VIEWER DIALOG
-    // ==========================================
-    if (proofProfileToView != null) {
-        val target = proofProfileToView!!
-        ProofViewerDialog(
-            profile = target,
-            onDismiss = { proofProfileToView = null },
-            onApprove = {
-                scope.launch {
-                    SupabaseClient.updateUserStatus(target.id, "verified")
-                    statusMessage = "✅ Successfully Verified KYC for ${target.fullName}!"
-                    proofProfileToView = null
-                    refresh()
-                }
-            },
-            onReject = {
-                userToReject = target
-                selectedRejectionReason = "Proof image is blurry or low quality"
-                customRejectionReason = ""
-                proofProfileToView = null
-                showRejectKycDialog = true
-            }
-        )
-    }
-
-    // ==========================================
-    // MODAL 2: CREATE VOUCHER DIALOG
-    // ==========================================
     if (showCreateVoucherDialog) {
-        val calculatedDiscount = (vCoinCost.toIntOrNull() ?: 100) / 10.0
+        val costInt = vCoinCost.toIntOrNull() ?: 0
+        val calculatedDiscount = costInt / 10.0
         AlertDialog(
             onDismissRequest = { showCreateVoucherDialog = false },
-            containerColor = Slate900,
-            titleContentColor = Color.White,
-            textContentColor = Slate300,
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             title = { Text("Publish Partner Voucher for Wallet", fontWeight = FontWeight.Bold) },
             text = {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = vTitle,
                         onValueChange = { vTitle = it },
                         label = { Text("Voucher Title *") },
                         placeholder = { Text("e.g. ₹50 Off Zero-Waste Groceries") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = vBrand,
                         onValueChange = { vBrand = it },
                         label = { Text("Brand / Partner Name *") },
                         placeholder = { Text("e.g. GreenBasket") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = vImageUrl,
                         onValueChange = { vImageUrl = it },
                         label = { Text("Voucher Image URL") },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = vDesc,
                         onValueChange = { vDesc = it },
@@ -1161,17 +1653,17 @@ fun AdminDashboardScreen() {
                         placeholder = { Text("Valid on organic groceries...") },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
                         value = vCoinCost,
                         onValueChange = { vCoinCost = it.filter { ch -> ch.isDigit() } },
                         label = { Text("Voucher Coins Price *") },
-                        modifier = Modifier.fillMaxWidth()
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = "Exchange Rate: 10 Coins = ₹1.00 (Worth ₹${String.format(java.util.Locale.US, "%.0f", calculatedDiscount)})",
-                        color = EcoEmerald400,
+                        color = MaterialTheme.colorScheme.primary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -1179,24 +1671,34 @@ fun AdminDashboardScreen() {
             },
             confirmButton = {
                 Button(
-                    enabled = vTitle.isNotBlank() && vCoinCost.isNotBlank(),
+                    enabled = vTitle.isNotBlank() && costInt > 0,
                     colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
                     onClick = {
+                        val titleCopy = vTitle.trim()
+                        val brandCopy = vBrand.trim().ifBlank { "EcoPartner" }
+                        val descCopy = vDesc.trim().ifBlank { "Valid on zero-waste partner items." }
+                        val imgCopy = vImageUrl.trim().ifBlank { "https://images.unsplash.com/photo-1542838132-92c53300491e?w=400" }
                         showCreateVoucherDialog = false
-                        val cost = vCoinCost.toIntOrNull() ?: 100
+                        vTitle = ""
+                        vBrand = ""
+                        vDesc = ""
+                        vImageUrl = "https://images.unsplash.com/photo-1542838132-92c53300491e?w=400"
+                        vCoinCost = "100"
                         scope.launch {
                             val newVoucher = EcoVoucher(
                                 id = UUID.randomUUID().toString(),
-                                title = vTitle,
-                                brandName = vBrand.ifBlank { "EcoPartner" },
-                                description = vDesc.ifBlank { "Valid on zero-waste partner items." },
-                                imageUrl = vImageUrl.ifBlank { "https://images.unsplash.com/photo-1542838132-92c53300491e?w=400" },
-                                coinCost = cost,
-                                discountValue = cost / 10.0
+                                title = titleCopy,
+                                brandName = brandCopy,
+                                description = descCopy,
+                                imageUrl = imgCopy,
+                                coinCost = costInt,
+                                discountValue = costInt / 10.0
                             )
                             SupabaseClient.createVoucher(newVoucher)
-                            refresh()
-                            statusMessage = "Voucher '${newVoucher.title}' published to user wallets!"
+                            refresh(showLoader = false)
+                            val msg = "Voucher '${newVoucher.title}' published to user wallets!"
+                            statusMessage = msg
+                            SessionManager.showPopup("Voucher Published ✓", msg, PopupType.SUCCESS)
                         }
                     }
                 ) {
@@ -1205,15 +1707,12 @@ fun AdminDashboardScreen() {
             },
             dismissButton = {
                 TextButton(onClick = { showCreateVoucherDialog = false }) {
-                    Text("Cancel", color = Slate400)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         )
     }
 
-    // ==========================================
-    // MODAL 3: FULFILL VOUCHER DIALOG
-    // ==========================================
     if (showFulfillVoucherDialog && voucherToFulfill != null) {
         val req = voucherToFulfill!!
         AlertDialog(
@@ -1221,15 +1720,15 @@ fun AdminDashboardScreen() {
                 showFulfillVoucherDialog = false
                 voucherToFulfill = null
             },
-            containerColor = Slate900,
-            titleContentColor = Color.White,
-            textContentColor = Slate300,
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             title = { Text("Issue & Push Voucher Code", fontWeight = FontWeight.Bold) },
             text = {
                 Column {
-                    Text(text = "User: ${req.userName ?: "Eco User"} (${req.userEmail ?: "No email"})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(text = "User: ${req.userName ?: "Eco User"} (${req.userEmail ?: "No email"})", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Text(text = "Requested: ${req.voucherTitle} (${req.brandName})", color = LeafCoinGold, fontSize = 12.sp)
-                    Text(text = "Coins Paid: ${req.coinCost} Coins (Worth ₹${req.coinCost / 10})", color = EcoEmerald400, fontSize = 11.sp)
+                    Text(text = "Coins Paid: ${req.coinCost} Coins (Worth ₹${req.coinCost / 10})", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp)
                     Spacer(modifier = Modifier.height(12.dp))
 
                     OutlinedTextField(
@@ -1259,14 +1758,16 @@ fun AdminDashboardScreen() {
                         }
                         scope.launch {
                             SupabaseClient.fulfillVoucherRedemption(req.id, fullDetails)
-                            statusMessage = "🎉 Voucher code issued! Pushed to user wallet and emailed."
-                            refresh()
+                            val msg = "Voucher code issued and pushed to ${req.userName ?: "user"}!"
+                            statusMessage = msg
+                            SessionManager.notifyEvent(context, "Voucher Issued ✓", msg, PopupType.SUCCESS, pushNotification = true)
+                            refresh(showLoader = false)
                             showFulfillVoucherDialog = false
                             voucherToFulfill = null
                         }
                     }
                 ) {
-                    Text("Submit & Push to User ✉️", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Submit & Push to User", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -1274,90 +1775,1050 @@ fun AdminDashboardScreen() {
                     showFulfillVoucherDialog = false
                     voucherToFulfill = null
                 }) {
-                    Text("Cancel", color = Slate400)
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         )
     }
+}
 
-    // ==========================================
-    // MODAL 4: REJECTION REASON DIALOG
-    // ==========================================
-    if (showRejectKycDialog && userToReject != null) {
-        val u = userToReject!!
-        val presetReasons = listOf(
-            "Proof image is blurry or low quality",
-            "Document name does not match profile",
-            "Upload real proper official proof",
-            "Expired identification document",
-            "Vehicle registration plate mismatch"
-        )
+// =========================================================================
+// PAGE 4: CASH REDEEMS & UPI SETTLEMENT SCREEN
+// =========================================================================
+@Composable
+fun AdminPayoutsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val realtimeTick by SessionManager.realtimeTick.collectAsState()
+    val scope = rememberCoroutineScope()
 
-        AlertDialog(
-            onDismissRequest = { showRejectKycDialog = false },
-            containerColor = Slate900,
-            titleContentColor = Color.White,
-            textContentColor = Slate300,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Warning, null, tint = CoralRed)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Reject Verification for ${u.fullName}", fontWeight = FontWeight.Bold)
+    var cashRedemptions by remember { mutableStateOf<List<CashRedemption>>(emptyList()) }
+    var cashFilter by remember { mutableStateOf("all") }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    fun refresh(showLoader: Boolean = true) {
+        scope.launch {
+            if (showLoader) isRefreshing = true
+            cashRedemptions = SupabaseClient.getCashRedemptions()
+            isRefreshing = false
+        }
+    }
+
+    LaunchedEffect(Unit) { refresh(showLoader = true) }
+    LaunchedEffect(realtimeTick) {
+        if (realtimeTick > 0L) refresh(showLoader = false)
+    }
+
+    val pendingCashCount = cashRedemptions.count { it.status == "waitlist" || it.status == "pending" }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            EcoTopAppBar(
+                title = "Cash Payouts",
+                subtitle = "$pendingCashCount UPI settlements pending",
+                onBack = onBack,
+                actions = {
+                    IconButton(onClick = { refresh(showLoader = true) }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = EcoEmerald500, modifier = Modifier.size(20.dp))
+                    }
                 }
-            },
-            text = {
-                Column {
-                    Text(text = "Specify rejection reason (user sees this in Profile to reapply):", fontSize = 11.sp, color = Slate400)
-                    Spacer(modifier = Modifier.height(10.dp))
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .clipToBounds()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (isRefreshing) {
+                item {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                        color = EcoEmerald500
+                    )
+                }
+            }
 
-                    presetReasons.forEach { reason ->
+            if (statusMessage != null) {
+                item {
+                    Surface(
+                        color = EcoEmerald600.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, EcoEmerald500.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { selectedRejectionReason = reason }
-                                .padding(vertical = 4.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            RadioButton(
-                                selected = selectedRejectionReason == reason,
-                                onClick = { selectedRejectionReason = reason },
-                                colors = RadioButtonDefaults.colors(selectedColor = CoralRed)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(reason, fontSize = 12.sp, color = Color.White)
+                            Text(statusMessage!!, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { statusMessage = null }, modifier = Modifier.size(22.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                            }
                         }
                     }
+                }
+            }
 
-                    Spacer(modifier = Modifier.height(8.dp))
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column {
+                        Text(
+                            text = "Coin-to-Cash UPI Settlement Desk",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Verify user UPI IDs and approve direct wallet cash payouts (10 Coins = ₹1).",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            "all" to "All (${cashRedemptions.size})",
+                            "waitlist" to "Waitlist ($pendingCashCount)",
+                            "completed" to "Settled (${cashRedemptions.count { it.status == "completed" }})"
+                        ).forEach { (key, label) ->
+                            val selected = cashFilter == key
+                            Surface(
+                                color = if (selected) EcoEmerald600 else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (selected) EcoEmerald500 else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier.clickable { cashFilter = key }
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val filteredCash = when (cashFilter) {
+                "waitlist" -> cashRedemptions.filter { it.status != "completed" }
+                "completed" -> cashRedemptions.filter { it.status == "completed" }
+                else -> cashRedemptions
+            }
+
+            if (filteredCash.isEmpty()) {
+                item {
+                    LiquidGlassCard {
+                        Text(
+                            text = "No cash redemption requests in this view.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 12.sp,
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                items(filteredCash, key = { it.id }) { red ->
+                    val isPending = red.status != "completed"
+                    LiquidGlassCard(
+                        highlightColor = if (isPending) LeafCoinGold else EcoEmerald500
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "₹${red.cashAmount.toInt()} • ${red.holderName}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "UPI ID: ${red.upiId} • ${red.coinsAmount} Coins",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TechBlue,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            StatusBadge(
+                                text = if (red.status == "completed") "SETTLED ✓" else "WAITLIST",
+                                color = if (red.status == "completed") EcoEmerald600 else LeafCoinGold
+                            )
+                        }
+
+                        if (isPending) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Button(
+                                colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(vertical = 8.dp),
+                                onClick = {
+                                    scope.launch {
+                                        SupabaseClient.updateCashRedemptionStatus(red.id, "completed")
+                                        val msg = "Settlement completed for ${red.holderName} (UPI: ${red.upiId})!"
+                                        statusMessage = msg
+                                        SessionManager.notifyEvent(context, "UPI Payout Settled ✓", msg, PopupType.SUCCESS, pushNotification = true)
+                                        refresh(showLoader = false)
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Verify UPI & Mark Settled ✓", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// PAGE 5: ALERTS, MAINTENANCE MODE & SYSTEM SETTINGS SCREEN
+// =========================================================================
+@Composable
+fun AdminAlertsSystemScreen(onBack: () -> Unit) {
+    val settings by SessionManager.platformSettings.collectAsState()
+    val realtimeTick by SessionManager.realtimeTick.collectAsState()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var slabs by remember { mutableStateOf<List<WeightPricingSlab>>(emptyList()) }
+    var vehicleChangeRequests by remember { mutableStateOf<List<VehicleChangeRequest>>(emptyList()) }
+    var adminNotifications by remember { mutableStateOf<List<AdminNotification>>(emptyList()) }
+
+    var notifTitle by remember { mutableStateOf("") }
+    var notifMessage by remember { mutableStateOf("") }
+    var notifTargetRole by remember { mutableStateOf("all") }
+
+    var isMaintenanceMode by remember { mutableStateOf(settings.maintenanceMode) }
+    var downtimeNotice by remember { mutableStateOf(settings.maintenanceNotice) }
+    LaunchedEffect(settings.maintenanceMode, settings.maintenanceNotice) {
+        isMaintenanceMode = settings.maintenanceMode
+        downtimeNotice = settings.maintenanceNotice
+    }
+
+    var systemSubMode by remember { mutableIntStateOf(0) }
+    var isRefreshing by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+
+    var slabToEdit by remember { mutableStateOf<WeightPricingSlab?>(null) }
+    var slabRateInput by remember { mutableStateOf("") }
+
+    var notifToEdit by remember { mutableStateOf<AdminNotification?>(null) }
+    var editNotifTitle by remember { mutableStateOf("") }
+    var editNotifMessage by remember { mutableStateOf("") }
+    var editNotifRole by remember { mutableStateOf("all") }
+    var notifToDelete by remember { mutableStateOf<AdminNotification?>(null) }
+
+    fun refresh(showLoader: Boolean = true) {
+        scope.launch {
+            if (showLoader) isRefreshing = true
+            slabs = SupabaseClient.getPricingSlabs()
+            vehicleChangeRequests = SupabaseClient.getVehicleChangeRequests()
+            adminNotifications = SupabaseClient.getAdminNotifications("admin")
+            val latestSettings = SupabaseClient.getPlatformSettings()
+            if (latestSettings != null) {
+                SessionManager.updateSettings(latestSettings)
+            }
+            isRefreshing = false
+        }
+    }
+
+    LaunchedEffect(Unit) { refresh(showLoader = true) }
+    LaunchedEffect(realtimeTick) {
+        if (realtimeTick > 0L) refresh(showLoader = false)
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        topBar = {
+            EcoTopAppBar(
+                title = "Alerts & System",
+                subtitle = if (isMaintenanceMode) "Maintenance Mode ACTIVE" else "Platform LIVE",
+                onBack = onBack,
+                actions = {
+                    IconButton(onClick = { refresh(showLoader = true) }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = EcoEmerald500, modifier = Modifier.size(20.dp))
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .clipToBounds()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 12.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (isRefreshing) {
+                item {
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
+                        color = EcoEmerald500
+                    )
+                }
+            }
+
+            if (statusMessage != null) {
+                item {
+                    Surface(
+                        color = EcoEmerald600.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, EcoEmerald500.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(statusMessage!!, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { statusMessage = null }, modifier = Modifier.size(22.dp)) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Always-accessible Maintenance Mode Switch Card
+            item {
+                LiquidGlassCard(highlightColor = if (isMaintenanceMode) CoralRed else EcoEmerald500) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Construction,
+                                    contentDescription = null,
+                                    tint = if (isMaintenanceMode) CoralRed else EcoEmerald500,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Maintenance Mode Switch",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "When ON, all non-admin users are redirected to the Maintenance Screen in real time.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 11.sp
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = isMaintenanceMode,
+                            onCheckedChange = { chk ->
+                                isMaintenanceMode = chk
+                                scope.launch {
+                                    val updated = settings.copy(
+                                        maintenanceMode = chk,
+                                        maintenanceRoles = emptyList(),
+                                        maintenanceNotice = downtimeNotice.trim().ifBlank { "EcoVision platform maintenance in progress." }
+                                    )
+                                    val ok = SupabaseClient.updatePlatformSettings(updated)
+                                    SessionManager.updateSettings(updated)
+                                    val msg = if (ok) {
+                                        if (chk) "Maintenance mode enabled for all non-admin devices!" else "Platform reopened to all users!"
+                                    } else {
+                                        "Updated locally, check network for remote sync."
+                                    }
+                                    statusMessage = msg
+                                    SessionManager.showPopup("Maintenance Status", msg, if (chk) PopupType.WARNING else PopupType.SUCCESS)
+                                }
+                            },
+                            colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = CoralRed)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
                     OutlinedTextField(
-                        value = customRejectionReason,
-                        onValueChange = { customRejectionReason = it },
-                        label = { Text("Or Type Custom Reason") },
+                        value = downtimeNotice,
+                        onValueChange = { downtimeNotice = it },
+                        label = { Text("Maintenance Banner Notice") },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 2
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                val updated = settings.copy(
+                                    maintenanceMode = isMaintenanceMode,
+                                    maintenanceRoles = emptyList(),
+                                    maintenanceNotice = downtimeNotice.trim().ifBlank { "EcoVision platform maintenance in progress." }
+                                )
+                                SupabaseClient.updatePlatformSettings(updated)
+                                SessionManager.updateSettings(updated)
+                                statusMessage = "Maintenance notice saved!"
+                                SessionManager.showPopup("Notice Saved", "Maintenance notice updated for user screens.", PopupType.SUCCESS)
+                            }
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("Save Notice", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+
+            // Compact tool selector
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val subTabs = listOf(
+                        "Push Alerts" to Icons.Default.NotificationsActive,
+                        "Fleet Requests" to Icons.Default.LocalShipping,
+                        "Pricing Slabs" to Icons.Default.Payments
+                    )
+                    subTabs.forEachIndexed { idx, (label, icon) ->
+                        val isSel = systemSubMode == idx
+                        Surface(
+                            color = if (isSel) TechBlue else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(12.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (isSel) TechBlue else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { systemSubMode = idx }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = label,
+                                    tint = if (isSel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = label,
+                                    color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (systemSubMode == 0) {
+                item {
+                    SectionHeaderRow(
+                        title = "Push Notification Studio",
+                        subtitle = "Send, edit, or delete real-time alerts across devices"
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LiquidGlassCard {
+                        OutlinedTextField(
+                            value = notifTitle,
+                            onValueChange = { notifTitle = it },
+                            label = { Text("Notification Title *") },
+                            placeholder = { Text("e.g. Double Coins Weekend!") },
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = notifMessage,
+                            onValueChange = { notifMessage = it },
+                            label = { Text("Message Body *") },
+                            placeholder = { Text("Recycle dry plastic & cardboard today to earn 2x Coins!") },
+                            modifier = Modifier.fillMaxWidth(),
+                            maxLines = 3
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text("Target Audience", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            listOf("all" to "All", "user" to "Citizens", "agent" to "Agents", "company" to "Buyers").forEach { (roleCode, label) ->
+                                val selected = notifTargetRole == roleCode
+                                Surface(
+                                    color = if (selected) EcoEmerald600 else MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { notifTargetRole = roleCode }
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(vertical = 7.dp),
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        EcoButton(
+                            text = "Send Push Notification",
+                            icon = Icons.Default.NotificationsActive,
+                            enabled = notifTitle.isNotBlank() && notifMessage.isNotBlank(),
+                            onClick = {
+                                scope.launch {
+                                    val newNotif = AdminNotification(
+                                        id = UUID.randomUUID().toString(),
+                                        title = notifTitle.trim(),
+                                        message = notifMessage.trim(),
+                                        targetRole = notifTargetRole,
+                                        createdAt = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+                                    )
+                                    SupabaseClient.sendAdminNotification(newNotif)
+                                    NotificationHelper.markSeen(context, listOf(newNotif.id))
+                                    SessionManager.notifyEvent(
+                                        context = context,
+                                        title = newNotif.title,
+                                        message = newNotif.message,
+                                        type = PopupType.INFO,
+                                        pushNotification = true,
+                                        channelId = NotificationHelper.CHANNEL_ALERTS
+                                    )
+                                    SessionManager.syncNotifications(context, triggerAlerts = false)
+                                    statusMessage = "Push notification broadcast to ${notifTargetRole.uppercase()}!"
+                                    notifTitle = ""
+                                    notifMessage = ""
+                                    refresh(showLoader = false)
+                                }
+                            }
+                        )
+                    }
+                }
+
+                item {
+                    SectionHeaderRow(
+                        title = "Published Push Notifications (${adminNotifications.size})",
+                        subtitle = "Edit wording/audience or delete outdated alerts"
+                    )
+                }
+
+                if (adminNotifications.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Default.NotificationsNone,
+                            title = "No Broadcast Alerts Yet",
+                            subtitle = "Use the form above to send your first push notification to citizens, agents, or buyers."
+                        )
+                    }
+                } else {
+                    items(adminNotifications, key = { it.id }) { n ->
+                        LiquidGlassCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = n.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        StatusBadge(
+                                            text = when (n.targetRole.lowercase()) {
+                                                "user" -> "CITIZENS"
+                                                "agent" -> "AGENTS"
+                                                "company" -> "BUYERS"
+                                                else -> "ALL USERS"
+                                            },
+                                            color = TechBlue
+                                        )
+                                        if (!n.createdAt.isNullOrBlank()) {
+                                            Text(
+                                                text = n.createdAt.take(16).replace("T", " "),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    IconButton(
+                                        onClick = {
+                                            editNotifTitle = n.title
+                                            editNotifMessage = n.message
+                                            editNotifRole = n.targetRole
+                                            notifToEdit = n
+                                        },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Edit Notification", tint = TechBlue, modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(
+                                        onClick = { notifToDelete = n },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Delete Notification", tint = CoralRed, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = n.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                lineHeight = 17.sp
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (systemSubMode == 1) {
+                item {
+                    SectionHeaderRow(
+                        title = "Agent Vehicle Change Requests",
+                        subtitle = "Inspect new vehicle plate and photo; photo is purged upon approval."
+                    )
+                }
+
+                if (vehicleChangeRequests.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Default.LocalShipping,
+                            title = "No Vehicle Requests",
+                            subtitle = "Pending pickup agent vehicle registration changes will appear here."
+                        )
+                    }
+                } else {
+                    items(vehicleChangeRequests, key = { it.id }) { req ->
+                        LiquidGlassCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(text = "New Vehicle: ${req.newVehicleNumber}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                                    Text(text = "Previous: ${req.oldVehicleNumber ?: "Not recorded"}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                                }
+                                StatusBadge(
+                                    text = req.status.uppercase(),
+                                    color = when (req.status) {
+                                        "approved" -> EcoEmerald600
+                                        "rejected" -> CoralRed
+                                        else -> LeafCoinGold
+                                    }
+                                )
+                            }
+                            if (req.vehiclePhotoUrl != null) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                AsyncImage(
+                                    model = req.vehiclePhotoUrl,
+                                    contentDescription = "Vehicle Photo",
+                                    modifier = Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(8.dp)),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+
+                            if (req.status == "pending") {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        onClick = {
+                                            scope.launch {
+                                                SupabaseClient.reviewVehicleChangeRequest(req.id, req.agentId, req.newVehicleNumber, "approved")
+                                                statusMessage = "Approved vehicle change to ${req.newVehicleNumber}!"
+                                                refresh(showLoader = false)
+                                            }
+                                        }
+                                    ) {
+                                        Text("Approve ✓", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                    }
+                                    Button(
+                                        colors = ButtonDefaults.buttonColors(containerColor = CoralRed.copy(alpha = 0.14f)),
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(8.dp),
+                                        onClick = {
+                                            scope.launch {
+                                                SupabaseClient.reviewVehicleChangeRequest(req.id, req.agentId, req.newVehicleNumber, "rejected", "Details mismatch")
+                                                statusMessage = "Rejected vehicle change."
+                                                refresh(showLoader = false)
+                                            }
+                                        }
+                                    ) {
+                                        Text("Reject", color = CoralRed, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (systemSubMode == 2) {
+                item {
+                    SectionHeaderRow(
+                        title = "Dynamic Pricing Slabs Engine",
+                        subtitle = "Tap Edit to adjust per-kg pickup payout slabs."
+                    )
+                }
+
+                if (slabs.isEmpty()) {
+                    item {
+                        EmptyStateCard(
+                            icon = Icons.Default.Payments,
+                            title = "No Pricing Slabs Loaded",
+                            subtitle = "Dynamic material weight tiers will appear here once synced."
+                        )
+                    }
+                } else {
+                    items(slabs, key = { it.id }) { slab ->
+                        LiquidGlassCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${slab.categoryId.replace("_", " ").uppercase()} • ${slab.tierName}",
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Range: ${slab.minKg} kg to ${slab.maxKg ?: "∞"} kg",
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "₹${slab.ratePerKg}/kg",
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            slabToEdit = slab
+                                            slabRateInput = slab.ratePerKg.toString()
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Edit Rate", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (slabToEdit != null) {
+        val slab = slabToEdit!!
+        val parsedRate = slabRateInput.toDoubleOrNull()
+        AlertDialog(
+            onDismissRequest = { slabToEdit = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(
+                    text = "Edit Rate: ${slab.categoryId.replace("_", " ").uppercase()}",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "${slab.tierName} (${slab.minKg} kg to ${slab.maxKg ?: "∞"} kg)",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                    OutlinedTextField(
+                        value = slabRateInput,
+                        onValueChange = { slabRateInput = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("Rate per kg (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
                 Button(
-                    colors = ButtonDefaults.buttonColors(containerColor = CoralRed),
+                    enabled = parsedRate != null && parsedRate > 0.0,
+                    colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
                     onClick = {
-                        val finalReason = if (customRejectionReason.isNotBlank()) customRejectionReason else selectedRejectionReason
+                        val rate = parsedRate ?: return@Button
+                        slabToEdit = null
                         scope.launch {
-                            SupabaseClient.updateUserStatus(u.id, "rejected", finalReason)
-                            statusMessage = "Rejected KYC for ${u.fullName} with reason: '$finalReason'"
-                            showRejectKycDialog = false
-                            refresh()
+                            SupabaseClient.updatePricingSlabRate(slab.id, rate)
+                            val msg = "Updated ${slab.tierName} rate to ₹$rate/kg"
+                            statusMessage = msg
+                            SessionManager.showPopup("Slab Rate Updated ✓", msg, PopupType.SUCCESS)
+                            refresh(showLoader = false)
                         }
                     }
                 ) {
-                    Text("Confirm Rejection", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Save Rate", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showRejectKycDialog = false }) {
-                    Text("Cancel", color = Slate400)
+                TextButton(onClick = { slabToEdit = null }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         )
+    }
+
+    if (notifToEdit != null) {
+        val original = notifToEdit!!
+        AlertDialog(
+            onDismissRequest = { notifToEdit = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.EditNotifications, contentDescription = null, tint = TechBlue)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Edit Push Notification", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = editNotifTitle,
+                        onValueChange = { editNotifTitle = it },
+                        label = { Text("Notification Title *") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = editNotifMessage,
+                        onValueChange = { editNotifMessage = it },
+                        label = { Text("Message Body *") },
+                        maxLines = 4,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Target Audience", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                        listOf("all" to "All", "user" to "Citizens", "agent" to "Agents", "company" to "Buyers").forEach { (roleCode, label) ->
+                            val selected = editNotifRole == roleCode
+                            Surface(
+                                color = if (selected) EcoEmerald600 else MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { editNotifRole = roleCode }
+                            ) {
+                                Text(
+                                    text = label,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(vertical = 7.dp),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = editNotifTitle.isNotBlank() && editNotifMessage.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                    onClick = {
+                        val updated = original.copy(
+                            title = editNotifTitle.trim(),
+                            message = editNotifMessage.trim(),
+                            targetRole = editNotifRole
+                        )
+                        notifToEdit = null
+                        scope.launch {
+                            SupabaseClient.updateAdminNotification(updated)
+                            SessionManager.syncNotifications(context, triggerAlerts = false)
+                            val msg = "Updated alert '${updated.title}'."
+                            statusMessage = msg
+                            SessionManager.showPopup("Notification Updated ✓", msg, PopupType.SUCCESS)
+                            refresh(showLoader = false)
+                        }
+                    }
+                ) {
+                    Text("Save Changes", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { notifToEdit = null }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+
+    if (notifToDelete != null) {
+        val target = notifToDelete!!
+        AlertDialog(
+            onDismissRequest = { notifToDelete = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.DeleteForever, contentDescription = null, tint = CoralRed)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Delete Notification?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Text(
+                    text = "Remove \"${target.title}\" from all user notification inboxes? This cannot be undone.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralRed),
+                    onClick = {
+                        notifToDelete = null
+                        scope.launch {
+                            SupabaseClient.deleteAdminNotification(target.id)
+                            SessionManager.syncNotifications(context, triggerAlerts = false)
+                            val msg = "Deleted notification '${target.title}'."
+                            statusMessage = msg
+                            SessionManager.showPopup("Notification Deleted", msg, PopupType.INFO)
+                            refresh(showLoader = false)
+                        }
+                    }
+                ) {
+                    Text("Delete", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { notifToDelete = null }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AdminHeroKpiTile(
+    label: String,
+    value: String,
+    valueColor: Color,
+    isHighlighted: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (isHighlighted) Color.White.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.08f))
+            .clickable { onClick() }
+            .padding(vertical = 6.dp, horizontal = 4.dp)
+    ) {
+        Text(label, color = Color.White.copy(alpha = 0.78f), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(value, color = valueColor, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+    }
+}
+
+@Composable
+private fun AdminPageShortcutCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(14.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+        shadowElevation = 2.dp,
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { onClick() }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
+        }
     }
 }

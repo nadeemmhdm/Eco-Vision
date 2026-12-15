@@ -11,10 +11,19 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,12 +38,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -59,6 +72,9 @@ fun UserHomeScreen(
     val context = LocalContext.current
     val profile by SessionManager.currentProfile.collectAsState()
     val themeMode by SessionManager.themeMode.collectAsState()
+    val unreadNotifCount by SessionManager.unreadNotificationCount.collectAsState()
+    val realtimeTick by SessionManager.realtimeTick.collectAsState()
+    val sessionPickups by SessionManager.userPickups.collectAsState()
     val scope = rememberCoroutineScope()
 
     var activePickups by remember { mutableStateOf<List<PickupRequest>>(emptyList()) }
@@ -73,7 +89,7 @@ fun UserHomeScreen(
     var isAgentOnDuty by remember { mutableStateOf(true) }
 
     // Dialog States for Real Working Pickup Actions
-    var showVerifyVehicleDialog by remember { mutableStateOf(false) }
+    var pickupToVerify by remember { mutableStateOf<PickupRequest?>(null) }
     var showSchedulePickupModal by remember { mutableStateOf(false) }
 
     // Location Permission Launcher
@@ -124,9 +140,9 @@ fun UserHomeScreen(
         dist == "malappuram"
     }
 
-    suspend fun loadUserData() {
+    suspend fun loadUserData(showSkeleton: Boolean = true) {
         val current = profile ?: return
-        isLoading = true
+        if (showSkeleton) isLoading = true
         coroutineScope {
             val pickupsDeferred = async { SupabaseClient.getUserPickups(current.id) }
             val binDeferred = async { SupabaseClient.getVirtualBin(current.id) }
@@ -139,12 +155,25 @@ fun UserHomeScreen(
             virtualBinValue = bin.sumOf { it.estimatedPrice }
             latestAnnouncement = alertsDeferred.await().firstOrNull()
             isAgentOnDuty = dutyDeferred.await()
+            SessionManager.syncNotifications(context, triggerAlerts = false)
         }
         isLoading = false
     }
 
     LaunchedEffect(profile?.id) {
-        loadUserData()
+        loadUserData(showSkeleton = true)
+    }
+
+    LaunchedEffect(realtimeTick) {
+        if (realtimeTick > 0L) {
+            loadUserData(showSkeleton = false)
+        }
+    }
+
+    LaunchedEffect(sessionPickups) {
+        if (sessionPickups.isNotEmpty()) {
+            activePickups = sessionPickups
+        }
     }
 
     LazyColumn(
@@ -174,31 +203,54 @@ fun UserHomeScreen(
                     .padding(horizontal = 20.dp, vertical = 16.dp)
             ) {
                 Column {
-                    // Top Brand Bar: Logo + Brand + Theme Switcher + Coins Pill
+                    // Top Brand Bar: Greeting Hub + Notification + Theme + Coins Pill (No repetitive logo)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            EcoVisionAppLogo(size = 38.dp)
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = "EcoVision",
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White
-                            )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "EcoVision",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color.White,
+                                    maxLines = 1
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = "${profile?.district ?: "Malappuram"} Hub",
+                                        fontSize = 10.sp,
+                                        color = EcoEmerald100,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            // Quick Theme Mode Toggle Button
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            NotificationBellButton(
+                                unreadCount = unreadNotifCount,
+                                onClick = { SessionManager.openNotificationsInbox() }
+                            )
+
                             IconButton(
                                 onClick = { SessionManager.toggleThemeMode() },
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(Color.White.copy(alpha = 0.20f))
+                                    .background(Color.White.copy(alpha = 0.18f))
                             ) {
                                 Icon(
                                     imageVector = when (themeMode) {
@@ -212,45 +264,43 @@ fun UserHomeScreen(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.width(8.dp))
-
                             // Coins Badge Pill
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(999.dp))
                                     .background(Color.Black.copy(alpha = 0.28f))
-                                    .border(1.dp, Color.White.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
+                                    .border(1.dp, LeafCoinGold.copy(alpha = 0.55f), RoundedCornerShape(999.dp))
                                     .clickable { onNavigateToWallet() }
                                     .padding(horizontal = 10.dp, vertical = 6.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    EcoCoinIcon(size = 18.dp)
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    EcoCoinIcon(size = 17.dp)
+                                    Spacer(modifier = Modifier.width(5.dp))
                                     Text(
                                         text = "${profile?.leafCoins ?: 0}",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = LeafCoinGold,
-                                        fontWeight = FontWeight.Bold
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = LeafCoinGoldLight,
+                                        fontWeight = FontWeight.ExtraBold
                                     )
                                 }
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(18.dp))
 
-                    // "Hi [Name]!" & Recycled Items Counter (Image 2)
+                    // Greeting & Animated Counter
                     Text(
                         text = "Hi ${profile?.fullName?.split(" ")?.firstOrNull() ?: "Eco Hero"}!",
                         style = MaterialTheme.typography.headlineMedium,
                         color = Color.White,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.ExtraBold
                     )
                     Text(
                         text = "You've correctly recycled",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.9f)
+                        color = Color.White.copy(alpha = 0.86f)
                     )
 
                     Spacer(modifier = Modifier.height(4.dp))
@@ -262,8 +312,14 @@ fun UserHomeScreen(
                     val binPct = if (totalTracked > 0) ((virtualBinCount * 100) / totalTracked).coerceIn(0, 100) else 0
                     val activePct = if (totalTracked > 0) ((pendingCount * 100) / totalTracked).coerceIn(0, 100) else 0
 
+                    val animatedCompleted by animateIntAsState(
+                        targetValue = completedCount,
+                        animationSpec = tween(700, easing = FastOutSlowInEasing),
+                        label = "completed_items_anim"
+                    )
+
                     Text(
-                        text = "$completedCount Items",
+                        text = "$animatedCompleted Items",
                         fontSize = 32.sp,
                         color = Color.White,
                         fontWeight = FontWeight.Black
@@ -271,14 +327,14 @@ fun UserHomeScreen(
 
                     Spacer(modifier = Modifier.height(18.dp))
 
-                    // 3 Circular Percentage Gauge Rings
+                    // 3 Translucent Glowing Circular Percentage Gauge Rings
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        CircularPercentGauge(percent = recycledPct, label = "Recycled", ringColor = Color(0xFF22C55E))
-                        CircularPercentGauge(percent = binPct, label = "In Bin", ringColor = Color(0xFF06B6D4))
-                        CircularPercentGauge(percent = activePct, label = "Active", ringColor = Color(0xFFEF4444))
+                        CircularPercentGauge(percent = recycledPct, label = "Recycled", ringColor = EcoEmerald300)
+                        CircularPercentGauge(percent = binPct, label = "In Bin", ringColor = Color(0xFF38BDF8))
+                        CircularPercentGauge(percent = activePct, label = "Active", ringColor = LeafCoinGoldLight)
                     }
                 }
             }
@@ -294,13 +350,13 @@ fun UserHomeScreen(
                     .padding(horizontal = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Search Bar with Camera QR/Scanner Icon (Image 2)
+                // Search Bar with AI Scanner shortcut
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     placeholder = {
                         Text(
-                            "What's your postcode? Search item...",
+                            "Search plastic, paper, batteries, e-waste...",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp
                         )
@@ -319,12 +375,45 @@ fun UserHomeScreen(
                         focusedContainerColor = MaterialTheme.colorScheme.surface,
                         unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                         focusedTextColor = MaterialTheme.colorScheme.onSurface,
                         unfocusedTextColor = MaterialTheme.colorScheme.onSurface
                     ),
                     singleLine = true
                 )
+
+                // Quick Material Lookup Chips
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val quickTags = listOf("Plastic", "Cardboard", "Aluminum", "Glass", "Battery")
+                    quickTags.forEach { tag ->
+                        Surface(
+                            color = if (searchQuery.equals(tag, ignoreCase = true)) EcoEmerald600 else MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(999.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (searchQuery.equals(tag, ignoreCase = true)) EcoEmerald500 else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    searchQuery = if (searchQuery.equals(tag, ignoreCase = true)) "" else tag
+                                }
+                        ) {
+                            Text(
+                                text = tag,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (searchQuery.equals(tag, ignoreCase = true)) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
 
                 // Instant Search Results Card when user types in search box
                 val searchableWasteGuide = remember {
@@ -393,20 +482,40 @@ fun UserHomeScreen(
                     Surface(
                         color = MaterialTheme.colorScheme.primaryContainer,
                         shape = RoundedCornerShape(14.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier.padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.NotificationsActive, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                            BoxIcon(
+                                icon = Icons.Default.NotificationsActive,
+                                boxColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                iconColor = MaterialTheme.colorScheme.primary,
+                                borderColor = Color.Transparent,
+                                size = 34.dp,
+                                iconSize = 18.dp
+                            )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(latestAnnouncement!!.title, color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                Text(latestAnnouncement!!.message, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f), fontSize = 11.sp)
+                                val rawTitle = latestAnnouncement!!.title.replace("_", " ").trim()
+                                val cleanTitle = if (!rawTitle.contains(" ")) {
+                                    rawTitle.replace(Regex("([a-z])([A-Z])"), "$1 $2")
+                                } else rawTitle
+                                Text(
+                                    cleanTitle,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                                Text(
+                                    latestAnnouncement!!.message.replace("_", " "),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                    fontSize = 11.sp
+                                )
                             }
-                            IconButton(onClick = { latestAnnouncement = null }, modifier = Modifier.size(24.dp)) {
+                            IconButton(onClick = { latestAnnouncement = null }, modifier = Modifier.size(26.dp)) {
                                 Icon(Icons.Default.Close, "Dismiss", tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(16.dp))
                             }
                         }
@@ -631,81 +740,120 @@ fun UserHomeScreen(
                 if (isLoading) {
                     StitchSkeletonCard(height = 140.dp)
                 } else if (activePickups.isEmpty()) {
-                    if (isAgentOnDuty) {
-                        // Modern Live Tracking Card (Only shown when Pickup Agent is On-Duty)
-                        Image3PickupLiveCard(
-                            scheduledSlot = "Today, 4:00 PM - 5:00 PM",
-                            isOnTime = true,
-                            step = 3,
-                            etaMinutes = 12,
-                            agentName = "Rafiq Khan",
-                            agentRole = "Pickup Agent (On Duty)",
-                            agentRating = "4.8 (124 ratings)",
-                            vehiclePlate = "KL-07-AB-1234",
-                            vehicleType = "Green Van",
-                            addressText = detectedAddress ?: "Civil Station, Malappuram",
-                            onCallClick = {
-                                try {
-                                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:+919876543210"))
-                                    context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    statusMessage = "Dialer initiated for Agent Rafiq (+919876543210)"
+                    GlassCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(CircleShape)
+                                        .background(EcoEmerald600.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(Icons.Default.LocalShipping, null, tint = EcoEmerald500, modifier = Modifier.size(22.dp))
                                 }
-                            },
-                            onVerifyClick = {
-                                showVerifyVehicleDialog = true
-                            },
-                            verifyButtonText = "Verify Vehicle"
-                        )
-                    } else {
-                        GlassCard {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.LocalShipping, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                                Spacer(modifier = Modifier.width(10.dp))
+                                Spacer(modifier = Modifier.width(12.dp))
                                 Column {
-                                    Text("No Pickup Agents On-Duty", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                    Text("Agents are currently Off-Duty. You can still schedule a pickup request for the next shift.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                                    Text(
+                                        text = "No Active Pickup Scheduled",
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        text = if (isAgentOnDuty) {
+                                            "Verified ${profile?.district ?: "district"} agents are online & ready for pickup requests."
+                                        } else {
+                                            "Schedule a pickup anytime — your district agents will accept on the next shift."
+                                        },
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 11.sp
+                                    )
                                 }
                             }
                         }
                     }
                 } else {
                     for (pickup in activePickups) {
+                        val hasAssignedAgent = !pickup.agentId.isNullOrBlank() || pickup.agent != null
                         val currentStep = when (pickup.status) {
                             "requested" -> 1
                             "agent_assigned" -> 2
                             "at_doorstep" -> 3
                             "spot_weighed", "completed" -> 4
-                            else -> 2
+                            else -> if (hasAssignedAgent) 2 else 1
+                        }
+                        val realAgentName = pickup.agent?.fullName
+                            ?: if (hasAssignedAgent) "Assigned Agent" else "Awaiting ${pickup.district ?: profile?.district ?: "District"} Agent"
+                        val realAgentRole = if (hasAssignedAgent) {
+                            "Verified Agent • ${pickup.district ?: pickup.agent?.district ?: profile?.district ?: "Local"}"
+                        } else {
+                            "Same-District Dispatch Queue"
+                        }
+                        val realAgentPhone = pickup.agent?.mobile ?: ""
+                        val realVehiclePlate = pickup.agentDetails?.vehicleNumber
+                            ?: if (hasAssignedAgent) "Registered Van" else "Assigning..."
+                        val realRating = if (hasAssignedAgent) {
+                            val avg = pickup.agentDetails?.averageRating ?: 5.0
+                            val cnt = (pickup.agentDetails?.totalRatings ?: 0).coerceAtLeast(1)
+                            "${String.format(java.util.Locale.US, "%.1f", avg)} ($cnt ratings)"
+                        } else {
+                            "Waiting for acceptance"
                         }
 
                         Image3PickupLiveCard(
-                            scheduledSlot = "Today, 4:00 PM - 5:00 PM",
-                            isOnTime = true,
+                            scheduledSlot = if (hasAssignedAgent) "Agent Assigned • Est. ₹${pickup.totalEstimatedAmount.toInt()}" else "Requested • Est. ₹${pickup.totalEstimatedAmount.toInt()}",
+                            isOnTime = hasAssignedAgent,
                             step = currentStep,
-                            etaMinutes = if (pickup.status == "at_doorstep") 0 else 12,
-                            agentName = "Rafiq Khan",
-                            agentRole = "Pickup Agent",
-                            agentRating = "4.8 (124 ratings)",
-                            vehiclePlate = "KL-07-AB-1234",
-                            vehicleType = "Green Van",
+                            etaMinutes = when {
+                                !hasAssignedAgent -> 20
+                                pickup.status == "at_doorstep" -> 0
+                                else -> 12
+                            },
+                            agentName = realAgentName,
+                            agentRole = realAgentRole,
+                            agentRating = realRating,
+                            vehiclePlate = realVehiclePlate,
+                            vehicleType = if (hasAssignedAgent) "Eco Green Van" else "${pickup.district ?: profile?.district ?: "Local"} Zone",
                             addressText = pickup.pickupAddress,
                             onCallClick = {
-                                try {
-                                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:+919876543210"))
-                                    context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    statusMessage = "Calling Agent Rafiq (+919876543210)"
+                                if (!hasAssignedAgent || realAgentPhone.isBlank()) {
+                                    SessionManager.showPopup(
+                                        "Awaiting Agent Acceptance",
+                                        "Your pickup request is visible to verified agents in ${pickup.district ?: profile?.district ?: "your district"}. Agent phone number will appear as soon as an agent accepts.",
+                                        PopupType.INFO
+                                    )
+                                } else {
+                                    try {
+                                        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$realAgentPhone"))
+                                        context.startActivity(intent)
+                                    } catch (e: Exception) {
+                                        statusMessage = "Dialer initiated for $realAgentName ($realAgentPhone)"
+                                    }
                                 }
                             },
                             onVerifyClick = {
-                                if (pickup.status == "completed") {
+                                if (!hasAssignedAgent) {
+                                    SessionManager.showPopup(
+                                        "Waiting for District Agent",
+                                        "Once a ${pickup.district ?: profile?.district ?: "same-district"} agent accepts your request, their real name, phone, and vehicle plate will show here.",
+                                        PopupType.INFO
+                                    )
+                                } else if (pickup.status == "completed") {
                                     onNavigateToRate(pickup.id)
                                 } else {
-                                    showVerifyVehicleDialog = true
+                                    pickupToVerify = pickup
                                 }
                             },
-                            verifyButtonText = if (pickup.status == "completed") "Rate Agent" else "Verify Vehicle"
+                            verifyButtonText = when {
+                                !hasAssignedAgent -> "Awaiting Agent"
+                                pickup.status == "completed" -> "Rate Agent"
+                                else -> "Verify Vehicle"
+                            }
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                     }
@@ -852,15 +1000,19 @@ fun UserHomeScreen(
             }
         }
 
-        item { Spacer(modifier = Modifier.height(30.dp)) }
+        item { Spacer(modifier = Modifier.height(96.dp)) }
     }
 
     // =========================================================================
-    // MODAL 2: VEHICLE & DOORSTEP PIN VERIFICATION (Matching Image 3)
+    // MODAL 2: VEHICLE & DOORSTEP PIN VERIFICATION (REAL ASSIGNED AGENT)
     // =========================================================================
-    if (showVerifyVehicleDialog) {
+    if (pickupToVerify != null) {
+        val targetPickup = pickupToVerify!!
+        val verifiedAgentName = targetPickup.agent?.fullName ?: "Assigned Pickup Agent"
+        val verifiedAgentPhone = targetPickup.agent?.mobile ?: ""
+        val verifiedVehiclePlate = targetPickup.agentDetails?.vehicleNumber ?: "Registered Vehicle"
         AlertDialog(
-            onDismissRequest = { showVerifyVehicleDialog = false },
+            onDismissRequest = { pickupToVerify = null },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Verified, null, tint = EcoEmerald500)
@@ -893,8 +1045,8 @@ fun UserHomeScreen(
                             ) {
                                 Column {
                                     Text("Official Vehicle", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("KL-07-AB-1234", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
-                                    Text("Eco Electric Green Van", fontSize = 11.sp, color = EcoEmerald500)
+                                    Text(verifiedVehiclePlate, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.onSurface)
+                                    Text("Agent: $verifiedAgentName${if (verifiedAgentPhone.isNotBlank()) " · $verifiedAgentPhone" else ""}", fontSize = 11.sp, color = EcoEmerald500)
                                 }
                                 Box(
                                     modifier = Modifier
@@ -923,7 +1075,7 @@ fun UserHomeScreen(
                             Text("Doorstep Verification PIN", fontSize = 11.sp, color = EcoEmerald500, fontWeight = FontWeight.Bold)
                             Spacer(modifier = Modifier.height(4.dp))
                             Text("4 8 2 9", fontSize = 24.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp, color = MaterialTheme.colorScheme.onSurface)
-                            Text("Share this 4-digit code with Rafiq Khan upon weighing.", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Share this 4-digit code with $verifiedAgentName upon weighing.", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -931,8 +1083,10 @@ fun UserHomeScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        showVerifyVehicleDialog = false
-                        statusMessage = "Vehicle Verified! Doorstep handshake authenticated."
+                        pickupToVerify = null
+                        val msg = "Vehicle $verifiedVehiclePlate verified for $verifiedAgentName!"
+                        statusMessage = msg
+                        SessionManager.showPopup("Vehicle Verified ✓", msg, PopupType.SUCCESS)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600)
                 ) {
@@ -940,7 +1094,7 @@ fun UserHomeScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showVerifyVehicleDialog = false }) {
+                TextButton(onClick = { pickupToVerify = null }) {
                     Text("Close", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             },
@@ -1036,14 +1190,23 @@ fun UserHomeScreen(
                                     address = addr,
                                     totalWeight = weight,
                                     totalAmount = amount,
-                                    binItemIds = emptyList()
+                                    binItemIds = emptyList(),
+                                    district = profile!!.district
                                 )
                                 if (created != null) {
                                     activePickups = listOf(created) + activePickups
                                 }
                                 loadUserData()
                                 showSchedulePickupModal = false
-                                statusMessage = "Pickup scheduled successfully for $pickupSlot!"
+                                val msg = "Pickup scheduled for $pickupSlot!"
+                                statusMessage = msg
+                                SessionManager.notifyEvent(
+                                    context = context,
+                                    title = "Doorstep Pickup Scheduled",
+                                    message = msg,
+                                    type = PopupType.SUCCESS,
+                                    pushNotification = true
+                                )
                             }
                         }
                     },
@@ -1065,27 +1228,56 @@ fun UserHomeScreen(
 
 @Composable
 private fun CircularPercentGauge(percent: Int, label: String, ringColor: Color) {
+    val targetSweep = (percent.coerceIn(0, 100) / 100f) * 360f
+    val animatedSweep by animateFloatAsState(
+        targetValue = targetSweep,
+        animationSpec = tween(900, easing = FastOutSlowInEasing),
+        label = "gauge_sweep_$label"
+    )
+    val animatedPct by animateIntAsState(
+        targetValue = percent,
+        animationSpec = tween(800, easing = FastOutSlowInEasing),
+        label = "gauge_pct_$label"
+    )
+
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             modifier = Modifier
-                .size(72.dp)
+                .size(76.dp)
                 .clip(CircleShape)
-                .background(Color.White)
-                .border(4.dp, ringColor, CircleShape),
+                .background(Color.Black.copy(alpha = 0.22f))
+                .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
+            Canvas(modifier = Modifier.fillMaxSize().padding(6.dp)) {
+                val stroke = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
+                drawArc(
+                    color = Color.White.copy(alpha = 0.18f),
+                    startAngle = 0f,
+                    sweepAngle = 360f,
+                    useCenter = false,
+                    style = stroke
+                )
+                drawArc(
+                    color = ringColor,
+                    startAngle = -90f,
+                    sweepAngle = animatedSweep.coerceAtLeast(10f),
+                    useCenter = false,
+                    style = stroke
+                )
+            }
             Text(
-                text = "$percent%",
-                fontSize = 17.sp,
-                color = Color.Black,
-                fontWeight = FontWeight.Bold
+                text = "$animatedPct%",
+                fontSize = 16.sp,
+                color = Color.White,
+                fontWeight = FontWeight.ExtraBold
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = label,
             fontSize = 12.sp,
-            color = Color.White,
+            color = Color.White.copy(alpha = 0.92f),
             fontWeight = FontWeight.SemiBold
         )
     }
@@ -1100,12 +1292,23 @@ private fun SmartBinCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) 0.94f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+        label = "smart_bin_scale"
+    )
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(16.dp),
         border = androidx.compose.foundation.BorderStroke(1.5.dp, binColor.copy(alpha = 0.5f)),
         shadowElevation = 2.dp,
-        modifier = modifier.clickable { onClick() }
+        modifier = modifier
+            .scale(scale)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(interactionSource = interactionSource, indication = null) { onClick() }
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -1125,12 +1328,16 @@ private fun SmartBinCard(
                 text = title,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 12.sp,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = category,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 10.sp
+                fontSize = 10.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

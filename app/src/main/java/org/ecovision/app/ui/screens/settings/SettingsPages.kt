@@ -3,6 +3,7 @@ package org.ecovision.app.ui.screens.settings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
@@ -17,17 +18,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -36,11 +42,16 @@ import org.ecovision.app.data.*
 import org.ecovision.app.theme.*
 import org.ecovision.app.ui.components.EcoButton
 import org.ecovision.app.ui.components.EcoPopupDialog
+import org.ecovision.app.ui.components.EcoTopAppBar
 import org.ecovision.app.ui.components.EcoVisionAppLogo
+import org.ecovision.app.ui.components.FadeSlideIn
+import org.ecovision.app.ui.components.NotificationBellButton
+import org.ecovision.app.ui.components.SectionHeaderRow
 import org.ecovision.app.ui.components.StatusBadge
 
 private data class SettingsMenuItem(
     val title: String,
+    val subtitle: String,
     val icon: ImageVector,
     val accent: Color,
     val onClick: () -> Unit
@@ -61,212 +72,326 @@ fun SettingsScreen(
     onNavigateToFaq: () -> Unit,
     onLogout: () -> Unit
 ) {
+    val context = LocalContext.current
     val profile by SessionManager.currentProfile.collectAsState()
     val themeMode by SessionManager.themeMode.collectAsState()
+    val unreadNotifCount by SessionManager.unreadNotificationCount.collectAsState()
     val scope = rememberCoroutineScope()
     var showDeleteCooldownDialog by remember { mutableStateOf(false) }
     var popupNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    val menuItems = buildList {
-        add(SettingsMenuItem("Profile", Icons.Default.Person, EcoEmerald500, onNavigateToProfile))
+    val accountItems = buildList {
+        add(SettingsMenuItem("Profile & KYC", "Personal details, address & ID verification", Icons.Default.Person, EcoEmerald500, onNavigateToProfile))
         if ((profile?.role ?: "user") == "user") {
-            add(SettingsMenuItem("My Orders", Icons.Default.ShoppingBag, TechBlue, onNavigateToMyOrders))
+            add(SettingsMenuItem("My Orders", "Track Upcycled Store deliveries", Icons.Default.ShoppingBag, TechBlue, onNavigateToMyOrders))
         }
-        add(SettingsMenuItem("Security", Icons.Default.Security, LeafCoinGold, onNavigateToSecurity))
-        add(SettingsMenuItem("About", Icons.Default.Info, EcoEmerald400, onNavigateToAbout))
-        add(SettingsMenuItem("Terms and Conditions", Icons.Default.Description, Color(0xFFF59E0B), onNavigateToTerms))
-        add(SettingsMenuItem("Privacy Policy", Icons.Default.PrivacyTip, Color(0xFF8B5CF6), onNavigateToPrivacy))
-        add(SettingsMenuItem("FAQ", Icons.Default.HelpOutline, EcoEmerald500, onNavigateToFaq))
-        add(SettingsMenuItem("Delete Account", Icons.Default.DeleteForever, CoralRed, { showDeleteCooldownDialog = true }))
+        add(SettingsMenuItem("Security & 2FA", "TOTP authenticator & active devices", Icons.Default.Security, LeafCoinGold, onNavigateToSecurity))
     }
 
-    LazyColumn(
+    val infoItems = listOf(
+        SettingsMenuItem("About EcoVision", "Mission, workflow & app version", Icons.Default.Info, EcoEmerald400, onNavigateToAbout),
+        SettingsMenuItem("Terms and Conditions", "Platform usage & payout policies", Icons.Default.Description, Color(0xFFF59E0B), onNavigateToTerms),
+        SettingsMenuItem("Privacy Policy", "Data handling & KYC protection", Icons.Default.PrivacyTip, Color(0xFF8B5CF6), onNavigateToPrivacy),
+        SettingsMenuItem("FAQ", "Answers to common questions", Icons.AutoMirrored.Filled.HelpOutline, EcoEmerald500, onNavigateToFaq)
+    )
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .padding(horizontal = 20.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item {
-            Spacer(modifier = Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                EcoVisionAppLogo(size = 38.dp)
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.ExtraBold
+        EcoTopAppBar(
+            title = "Settings",
+            subtitle = "Account, appearance & security",
+            actions = {
+                NotificationBellButton(
+                    unreadCount = unreadNotifCount,
+                    onClick = { SessionManager.openNotificationsInbox() },
+                    tint = MaterialTheme.colorScheme.primary,
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant
                 )
             }
-            Spacer(modifier = Modifier.height(6.dp))
-        }
+        )
 
-        item {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(16.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shadowElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 1. User Account Summary Banner
+            item {
+                FadeSlideIn {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable { onNavigateToProfile() }
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(EcoEmerald500.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            colors = listOf(EcoEmerald500, EcoEmerald700)
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = (profile?.fullName ?: "E").take(2).uppercase(),
+                                    color = Color.White,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 18.sp
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = profile?.fullName ?: "EcoVision Member",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${profile?.mobile ?: ""} • ${profile?.district ?: "Kerala"}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                StatusBadge(
+                                    text = if (profile?.kycStatus == "verified") "KYC VERIFIED" else "KYC ${(profile?.kycStatus ?: "pending").uppercase()}",
+                                    color = if (profile?.kycStatus == "verified") EcoEmerald500 else LeafCoinGold
+                                )
+                            }
                             Icon(
-                                imageVector = when (themeMode) {
-                                    ThemeMode.LIGHT -> Icons.Default.LightMode
-                                    ThemeMode.DARK -> Icons.Default.DarkMode
-                                    ThemeMode.SYSTEM -> Icons.Default.BrightnessAuto
-                                },
-                                contentDescription = "Theme Mode",
-                                tint = EcoEmerald500,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "Appearance Mode",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "Switch between System, Light, and Dark themes",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = "Open Profile",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
+                }
+            }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+            // 2. Appearance Mode Card
+            item {
+                FadeSlideIn(delayMillis = 40) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface,
+                        shape = RoundedCornerShape(18.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        val options = listOf(
-                            Triple(ThemeMode.SYSTEM, "System", Icons.Default.BrightnessAuto),
-                            Triple(ThemeMode.LIGHT, "Light", Icons.Default.LightMode),
-                            Triple(ThemeMode.DARK, "Dark", Icons.Default.DarkMode)
-                        )
-                        options.forEach { (mode, label, icon) ->
-                            val selected = themeMode == mode
-                            Surface(
-                                color = if (selected) EcoEmerald600 else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                shape = RoundedCornerShape(12.dp),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.dp,
-                                    if (selected) EcoEmerald500 else MaterialTheme.colorScheme.outlineVariant
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { SessionManager.setThemeMode(mode) }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(vertical = 10.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                    verticalAlignment = Alignment.CenterVertically
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(EcoEmerald500.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
-                                        imageVector = icon,
-                                        contentDescription = label,
-                                        tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
+                                        imageVector = when (themeMode) {
+                                            ThemeMode.LIGHT -> Icons.Default.LightMode
+                                            ThemeMode.DARK -> Icons.Default.DarkMode
+                                            ThemeMode.SYSTEM -> Icons.Default.BrightnessAuto
+                                        },
+                                        contentDescription = "Theme Mode",
+                                        tint = EcoEmerald500,
+                                        modifier = Modifier.size(20.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
                                     Text(
-                                        text = label,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                                        text = "Appearance Mode",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.SemiBold
                                     )
+                                    Text(
+                                        text = "Switch between System, Light, and Dark themes",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val options = listOf(
+                                    Triple(ThemeMode.SYSTEM, "System", Icons.Default.BrightnessAuto),
+                                    Triple(ThemeMode.LIGHT, "Light", Icons.Default.LightMode),
+                                    Triple(ThemeMode.DARK, "Dark", Icons.Default.DarkMode)
+                                )
+                                options.forEach { (mode, label, icon) ->
+                                    val selected = themeMode == mode
+                                    Surface(
+                                        color = if (selected) EcoEmerald600 else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            if (selected) EcoEmerald500 else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                SessionManager.setThemeMode(mode)
+                                                SessionManager.showPopup("Theme Changed", "Switched to $label mode.", PopupType.INFO)
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = label,
+                                                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = label,
+                                                fontSize = 12.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
-        }
 
-        items(menuItems) { item ->
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(16.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shadowElevation = 2.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .clickable { item.onClick() }
-            ) {
-                Row(
+            // 3. Notifications Card
+            item {
+                val hasPushPerm = NotificationHelper.hasNotificationPermission(context)
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    shape = RoundedCornerShape(18.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 2.dp,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .clip(RoundedCornerShape(18.dp))
+                        .clickable { SessionManager.openNotificationsInbox() }
                 ) {
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(item.accent.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = item.icon,
-                            contentDescription = item.title,
-                            tint = item.accent,
-                            modifier = Modifier.size(20.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(TechBlue.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.NotificationsActive, null, tint = TechBlue, modifier = Modifier.size(20.dp))
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "App Alerts & Push Inbox",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (hasPushPerm) "Push Alerts Active • Tap to view inbox" else "Enable notifications in Android Settings",
+                                fontSize = 11.sp,
+                                color = if (hasPushPerm) EcoEmerald500 else LeafCoinGold
+                            )
+                        }
+                        StatusBadge(
+                            text = if (unreadNotifCount > 0) "$unreadNotifCount NEW" else "INBOX",
+                            color = if (unreadNotifCount > 0) CoralRed else EcoEmerald500
                         )
                     }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (item.title == "Delete Account") CoralRed else MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Icon(
-                        imageVector = Icons.Default.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
-        }
 
-        item {
-            Spacer(modifier = Modifier.height(6.dp))
-            Button(
-                onClick = {
-                    scope.launch {
-                        SessionManager.logout()
-                        onLogout()
-                    }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = CoralRed.copy(alpha = 0.14f)),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CoralRed.copy(alpha = 0.5f)),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-            ) {
-                Icon(Icons.Default.Logout, contentDescription = "Log Out", tint = CoralRed, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Log Out", color = CoralRed, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            // 4. Grouped Account & Activity
+            item {
+                SectionHeaderRow(title = "Account & Activity")
+                Spacer(modifier = Modifier.height(8.dp))
+                GroupedSettingsCard(items = accountItems)
             }
-            Spacer(modifier = Modifier.height(90.dp))
+
+            // 5. Grouped Support & Legal
+            item {
+                SectionHeaderRow(title = "Support & Legal")
+                Spacer(modifier = Modifier.height(8.dp))
+                GroupedSettingsCard(items = infoItems)
+            }
+
+            // 6. Danger Zone & Log Out
+            item {
+                SectionHeaderRow(title = "Account Actions")
+                Spacer(modifier = Modifier.height(8.dp))
+                GroupedSettingsCard(
+                    items = listOf(
+                        SettingsMenuItem(
+                            title = "Delete Account",
+                            subtitle = "30-day inactivity cooldown protection",
+                            icon = Icons.Default.DeleteForever,
+                            accent = CoralRed,
+                            onClick = { showDeleteCooldownDialog = true }
+                        )
+                    )
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+                Button(
+                    onClick = {
+                        scope.launch {
+                            SessionManager.logout()
+                            SessionManager.showPopup("Signed Out", "You have safely logged out.", PopupType.INFO)
+                            onLogout()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralRed.copy(alpha = 0.12f)),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, CoralRed.copy(alpha = 0.45f)),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Log Out", tint = CoralRed, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Log Out", color = CoralRed, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                }
+            }
         }
     }
 
@@ -431,6 +556,18 @@ fun SecurityScreen(onBack: () -> Unit) {
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
+                        var totpRemaining by remember { mutableIntStateOf(TotpHelper.secondsRemainingInWindow()) }
+                        LaunchedEffect(showTotpSetup, totpEnabled) {
+                            while (showTotpSetup && !totpEnabled) {
+                                totpRemaining = TotpHelper.secondsRemainingInWindow()
+                                kotlinx.coroutines.delay(1000L)
+                            }
+                        }
+                        Text(
+                            text = "Scan this QR or copy the setup key into Google Authenticator / Authy, then enter the live 6-digit code (${totpRemaining}s left):",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp
+                        )
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(
                             modifier = Modifier
@@ -445,6 +582,7 @@ fun SecurityScreen(onBack: () -> Unit) {
                             IconButton(onClick = {
                                 val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                 cm.setPrimaryClip(ClipData.newPlainText("TOTP Secret", generatedSecret))
+                                SessionManager.showPopup("Key Copied", "2FA setup key copied to clipboard.", PopupType.INFO)
                             }) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                             }
@@ -452,7 +590,7 @@ fun SecurityScreen(onBack: () -> Unit) {
                         Spacer(modifier = Modifier.height(10.dp))
                         OutlinedTextField(
                             value = totpCodeInput,
-                            onValueChange = { if (it.length <= 6) totpCodeInput = it.filter { ch -> ch.isDigit() } },
+                            onValueChange = { totpCodeInput = it.filter { ch -> ch.isDigit() }.take(6) },
                             label = { Text("Enter 6-Digit Authenticator Code") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.fillMaxWidth(),
@@ -466,13 +604,19 @@ fun SecurityScreen(onBack: () -> Unit) {
                                 scope.launch {
                                     if (TotpHelper.verifyTotp(generatedSecret, totpCodeInput) && profile != null) {
                                         val updated = profile!!.copy(totpEnabled = true, twoFactorSecret = generatedSecret)
-                                        SupabaseClient.updateProfile(updated)
-                                        SessionManager.setProfile(updated, persist = true)
-                                        totpEnabled = true
-                                        showTotpSetup = false
-                                        popupMessage = "2FA Activated!" to "Two-Factor Authentication is now ON. You will be asked for a 6-digit code on future sign-ins."
+                                        val savedRemote = SupabaseClient.updateProfile(updated)
+                                        if (savedRemote) {
+                                            SessionManager.setProfile(updated, persist = true)
+                                            totpEnabled = true
+                                            showTotpSetup = false
+                                            totpCodeInput = ""
+                                            popupMessage = "2FA Activated!" to "Two-Factor Authentication is now ON. You will be asked for a valid 6-digit code on future sign-ins."
+                                        } else {
+                                            popupMessage = "Sync Failed" to "Could not save 2FA settings to server. Check internet connection and try again."
+                                        }
                                     } else {
-                                        popupMessage = "Invalid Code" to "Please enter a valid 6-digit code from your authenticator app."
+                                        SessionManager.showPopup("Invalid Code", "Code does not match your authenticator secret.", PopupType.ERROR)
+                                        popupMessage = "Invalid Code" to "The 6-digit code does not match. Please enter the current code from your authenticator app."
                                     }
                                 }
                             }
@@ -504,13 +648,15 @@ fun SecurityScreen(onBack: () -> Unit) {
 
 @Composable
 fun MyOrdersScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
     val profile by SessionManager.currentProfile.collectAsState()
+    val realtimeTick by SessionManager.realtimeTick.collectAsState()
     var orders by remember { mutableStateOf<List<MarketplaceOrder>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
 
-    LaunchedEffect(profile?.id) {
-        val uid = profile?.id ?: "user-adhil"
-        orders = SupabaseClient.getUserMarketplaceOrders(uid)
+    LaunchedEffect(profile?.id, realtimeTick) {
+        val uid = profile?.id ?: ""
+        orders = if (uid.isNotBlank()) SupabaseClient.getUserMarketplaceOrders(uid) else emptyList()
         isLoading = false
     }
 
@@ -520,19 +666,20 @@ fun MyOrdersScreen(onBack: () -> Unit) {
         } else if (orders.isEmpty()) {
             InfoBodyCard(
                 title = "No Orders Yet",
-                body = "Orders placed in the Upcycled P2P Store will appear here with real-time Pickup Agent tracking (Placed → Picked Up → Processing → Shipped → Completed)."
+                body = "Orders placed in the Upcycled P2P Store will appear here with real-time same-district Agent tracking (Placed → Accepted → Picked Up → Processing → Shipped → Completed)."
             )
         } else {
             orders.forEach { order ->
                 val stepIndex = when (order.status.lowercase()) {
                     "placed" -> 0
-                    "picked_up" -> 1
-                    "processing" -> 2
-                    "shipped" -> 3
-                    "completed", "delivered" -> 4
+                    "accepted" -> 1
+                    "picked_up" -> 2
+                    "processing" -> 3
+                    "shipped" -> 4
+                    "completed", "delivered" -> 5
                     else -> 0
                 }
-                val steps = listOf("Placed", "Picked Up", "Processing", "Shipped", "Completed")
+                val steps = listOf("Placed", "Accepted", "Picked", "Process", "Shipped", "Done")
 
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
@@ -554,7 +701,7 @@ fun MyOrdersScreen(onBack: () -> Unit) {
                             )
                             StatusBadge(
                                 text = order.status.replace("_", " ").uppercase(),
-                                color = if (stepIndex == 4) EcoEmerald500 else LeafCoinGold
+                                color = if (stepIndex == 5) EcoEmerald500 else if (stepIndex == 0) TechBlue else LeafCoinGold
                             )
                         }
                         if (order.itemsSummary.isNotBlank()) {
@@ -564,7 +711,61 @@ fun MyOrdersScreen(onBack: () -> Unit) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Text("Total Paid: ₹${order.totalAmount.toInt()} (${order.paymentMethod})", color = EcoEmerald500, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         Text("Delivery Address: ${order.deliveryAddress}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
-                        Text("Assigned Pickup Agent: Rafiq Khan (Seller Pickup & Delivery)", color = TechBlue, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    if (order.assignedAgentId == null) {
+                                        Text(
+                                            text = "Awaiting ${order.district ?: profile?.district ?: "District"} Agent",
+                                            color = TechBlue,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Same-district pickup agents can accept this order now.",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 10.sp
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "Agent: ${order.assignedAgentName ?: "Assigned Agent"}",
+                                            color = EcoEmerald600,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        val vehiclePart = order.assignedVehicleNumber?.let { "Vehicle: $it" } ?: "Verified Agent"
+                                        val phonePart = order.assignedAgentMobile?.let { " • $it" } ?: ""
+                                        Text(
+                                            text = "$vehiclePart$phonePart",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontSize = 10.sp
+                                        )
+                                    }
+                                }
+                                if (!order.assignedAgentMobile.isNullOrBlank()) {
+                                    IconButton(
+                                        onClick = {
+                                            try {
+                                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${order.assignedAgentMobile}")))
+                                            } catch (_: Exception) {}
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Default.Phone, contentDescription = "Call Agent", tint = EcoEmerald600, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
 
                         Spacer(modifier = Modifier.height(12.dp))
 
@@ -608,7 +809,72 @@ fun MyOrdersScreen(onBack: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GroupedSettingsCard(items: List<SettingsMenuItem>) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(18.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 2.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            items.forEachIndexed { index, item ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { item.onClick() }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(item.accent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = item.title,
+                            tint = item.accent,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (item.title == "Delete Account") CoralRed else MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = item.subtitle,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (index < items.lastIndex) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
+                        thickness = 0.75.dp,
+                        modifier = Modifier.padding(start = 68.dp, end = 16.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun InfoPageScaffold(
     title: String,
@@ -617,19 +883,11 @@ private fun InfoPageScaffold(
 ) {
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            TopAppBar(
-                title = { Text(title, fontWeight = FontWeight.Bold) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface
-                )
+            EcoTopAppBar(
+                title = title,
+                onBack = onBack
             )
         }
     ) { paddingValues ->
@@ -637,6 +895,7 @@ private fun InfoPageScaffold(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),

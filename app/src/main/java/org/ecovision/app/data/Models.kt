@@ -191,6 +191,7 @@ data class PickupRequest(
     @SerialName("assigned_at") val assignedAt: String? = null,
     @SerialName("completed_at") val completedAt: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
+    val district: String? = null,
     // Joined fields for UI convenience
     val user: Profile? = null,
     val agent: Profile? = null,
@@ -232,10 +233,18 @@ data class MarketplaceProduct(
     @SerialName("asking_price") val askingPrice: Double,
     @SerialName("image_url") val imageUrl: String? = null,
     val images: List<String> = emptyList(),
-    val status: String = "active",
+    val status: String = "active", // "active", "out_of_stock"
+    val category: String = "Upcycled Craft",
+    @SerialName("stock_count") val stockCount: Int = 5,
+    @SerialName("is_out_of_stock") val isOutOfStock: Boolean = false,
+    val district: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
     val seller: Profile? = null
-)
+) {
+    val effectiveInStock: Boolean
+        get() = !isOutOfStock && stockCount > 0 && !status.equals("out_of_stock", ignoreCase = true)
+}
 
 @Serializable
 data class BargainOffer(
@@ -300,6 +309,7 @@ data class AiDetectionResult(
     val wasteType: String = "Recyclable Scrap",
     val material: String = "Clean Recyclable",
     val confidence: Double = 96.0,
+    val confidenceReason: String = "Clear object shape, surface texture, and material match.",
     val isRecyclable: Boolean = true,
     val estimatedBasePrice: Double = 15.0,
     val estimatedWeightKg: Double = 1.5,
@@ -353,11 +363,16 @@ data class MarketplaceOrder(
     @SerialName("delivery_fee") val deliveryFee: Double,
     @SerialName("total_amount") val totalAmount: Double,
     @SerialName("delivery_address") val deliveryAddress: String,
-    val status: String = "placed", // 'placed', 'picked_up', 'processing', 'shipped', 'completed'
-    @SerialName("assigned_agent_id") val assignedAgentId: String? = "agent-rahul",
+    val status: String = "placed", // 'placed', 'accepted', 'picked_up', 'processing', 'shipped', 'completed'
+    @SerialName("assigned_agent_id") val assignedAgentId: String? = null,
     @SerialName("payment_method") val paymentMethod: String = "online",
     @SerialName("items_summary") val itemsSummary: String = "",
-    @SerialName("created_at") val createdAt: String? = null
+    @SerialName("created_at") val createdAt: String? = null,
+    val district: String? = null,
+    val assignedAgentName: String? = null,
+    val assignedAgentMobile: String? = null,
+    val assignedVehicleNumber: String? = null,
+    val assignedAgentRating: Double? = null
 )
 
 @Serializable

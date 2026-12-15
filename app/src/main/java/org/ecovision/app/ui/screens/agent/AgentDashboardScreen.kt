@@ -3,7 +3,6 @@ package org.ecovision.app.ui.screens.agent
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -29,12 +29,18 @@ import org.ecovision.app.data.*
 import org.ecovision.app.theme.*
 import org.ecovision.app.ui.components.*
 
+// =========================================================================
+// PAGE 1: AGENT HOME DASHBOARD (Real Route: agent_dashboard)
+// =========================================================================
 @Composable
-fun AgentDashboardScreen() {
-    val context = LocalContext.current
+fun AgentDashboardScreen(
+    onNavigateToPickups: () -> Unit = {},
+    onNavigateToHistory: () -> Unit = {}
+) {
     val profile by SessionManager.currentProfile.collectAsState()
     val agentDetails by SessionManager.agentDetails.collectAsState()
-    val agentTab by SessionManager.agentTab.collectAsState()
+    val unreadNotifCount by SessionManager.unreadNotificationCount.collectAsState()
+    val realtimeTick by SessionManager.realtimeTick.collectAsState()
     val scope = rememberCoroutineScope()
 
     var isOnDuty by remember { mutableStateOf(true) }
@@ -42,17 +48,14 @@ fun AgentDashboardScreen() {
     var activePickups by remember { mutableStateOf<List<PickupRequest>>(emptyList()) }
     var godownItems by remember { mutableStateOf<List<GodownInventoryItem>>(emptyList()) }
     var storeOrders by remember { mutableStateOf<List<MarketplaceOrder>>(emptyList()) }
-
-    var selectedPickupForWeighing by remember { mutableStateOf<PickupRequest?>(null) }
-    var actualScaleWeight by remember { mutableStateOf("") }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
     var popupNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     fun refresh() {
         scope.launch {
             val zones = agentDetails?.assignedZones ?: listOf("682001", "682030", "676505")
-            availablePickups = SupabaseClient.getAgentAvailablePickups(zones)
-            storeOrders = SupabaseClient.getAgentMarketplaceOrders()
+            val dist = profile?.district
+            availablePickups = SupabaseClient.getAgentAvailablePickups(zones, dist)
+            storeOrders = SupabaseClient.getAgentMarketplaceOrders(profile?.id, dist)
             if (profile != null) {
                 activePickups = SupabaseClient.getAgentActivePickups(profile!!.id)
                 godownItems = SupabaseClient.getGodownStockForAgent(profile!!.id)
@@ -61,157 +64,149 @@ fun AgentDashboardScreen() {
         }
     }
 
-    fun dialPhone(phone: String?) {
-        val cleanPhone = phone?.takeIf { it.isNotBlank() } ?: "+919847012345"
-        try {
-            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanPhone"))
-            context.startActivity(intent)
-        } catch (_: Exception) {
-            statusMessage = "Dialer ready for $cleanPhone"
-        }
-    }
-
-    LaunchedEffect(profile?.id, agentTab) {
+    LaunchedEffect(profile?.id, realtimeTick) {
         refresh()
     }
 
-    LazyColumn(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        if (statusMessage != null) {
-            item {
-                Spacer(modifier = Modifier.height(6.dp))
-                StatusBadge(text = statusMessage!!, color = EcoEmerald500)
+        // Full-bleed Top Agent Hero Header
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp))
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(Color(0xFF064E3B), Color(0xFF047857), Color(0xFF10B981))
+                    )
+                )
+                .statusBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 14.dp)
+        ) {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = profile?.fullName ?: "Pickup Agent",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Verified Pickup Agent • ${profile?.district ?: "Malappuram"}",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NotificationBellButton(
+                            unreadCount = unreadNotifCount,
+                            onClick = { SessionManager.openNotificationsInbox() }
+                        )
+                        Switch(
+                            checked = isOnDuty,
+                            onCheckedChange = { newDuty ->
+                                isOnDuty = newDuty
+                                scope.launch {
+                                    SupabaseClient.setAgentDutyStatus(profile?.id ?: "agent-rahul", newDuty)
+                                    val title = if (newDuty) "Shift Active (ON DUTY)" else "Shift Paused (OFF DUTY)"
+                                    val desc = if (newDuty) "You are now visible to households for pickup dispatch." else "You are now hidden from household live tracking."
+                                    SessionManager.showPopup(title, desc, if (newDuty) PopupType.SUCCESS else PopupType.WARNING)
+                                    popupNotice = title to desc
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = EcoEmerald700,
+                                checkedTrackColor = Color.White
+                            )
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Surface(
+                    color = Color.Black.copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("ASSIGNED VEHICLE", color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "${agentDetails?.vehicleNumber ?: "Vehicle Pending"} · Eco Green Van",
+                                color = LeafCoinGold,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StatusBadge(
+                            text = if (isOnDuty) "ON DUTY" else "OFF DUTY",
+                            color = if (isOnDuty) EcoEmerald300 else CoralRed,
+                            backgroundColor = Color.Black.copy(alpha = 0.35f)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    ShiftStatItem(label = "Verified Today", value = "142 kg", color = Color.White)
+                    ShiftStatItem(label = "Active Queue", value = "${activePickups.size}", color = LeafCoinGold)
+                    ShiftStatItem(label = "Pending Queue", value = "${availablePickups.size + storeOrders.size}", color = Color.White)
+                    ShiftStatItem(label = "Rating", value = "★ ${String.format(java.util.Locale.US, "%.1f", agentDetails?.averageRating ?: 5.0)}", color = Color.White)
+                }
             }
         }
 
-        // ==========================================
-        // PAGE 0: AGENT HOME PAGE (Dedicated Home View)
-        // ==========================================
-        if (agentTab == 0) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
             item {
-                Spacer(modifier = Modifier.height(8.dp))
-                // Redesigned First-View Agent Name & Vehicle Details Card
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(Color(0xFF064E3B), Color(0xFF047857), Color(0xFF10B981))
-                            )
-                        )
-                        .padding(20.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(54.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.2f))
-                                        .border(2.dp, Color.White.copy(alpha = 0.6f), CircleShape),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(Icons.Default.LocalShipping, null, tint = Color.White, modifier = Modifier.size(28.dp))
-                                }
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Column {
-                                    Text(
-                                        text = profile?.fullName ?: "Rafiq Khan",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = Color.White,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "Verified Pickup Agent • ${profile?.district ?: "Malappuram"}",
-                                        color = Color.White.copy(alpha = 0.85f),
-                                        fontSize = 12.sp
-                                    )
-                                }
-                            }
-                            Switch(
-                                checked = isOnDuty,
-                                onCheckedChange = { newDuty ->
-                                    isOnDuty = newDuty
-                                    scope.launch {
-                                        SupabaseClient.setAgentDutyStatus(profile?.id ?: "agent-rahul", newDuty)
-                                        popupNotice = (if (newDuty) "Shift Active (ON DUTY)" else "Shift Paused (OFF DUTY)") to
-                                            if (newDuty) "You are now visible to households for pickup dispatch." else "You are now hidden from household live tracking."
-                                    }
-                                },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = EcoEmerald700,
-                                    checkedTrackColor = Color.White
-                                )
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // Prominent Vehicle Details Strip
-                        Surface(
-                            color = Color.Black.copy(alpha = 0.22f),
-                            shape = RoundedCornerShape(14.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text("ASSIGNED VEHICLE", color = Color.White.copy(alpha = 0.7f), fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        text = "${agentDetails?.vehicleNumber ?: "KL-07-AB-1234"} · Eco Green Van",
-                                        color = LeafCoinGold,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
-                                    )
-                                }
-                                StatusBadge(
-                                    text = if (isOnDuty) "ON DUTY" else "OFF DUTY",
-                                    color = if (isOnDuty) EcoEmerald300 else CoralRed,
-                                    backgroundColor = Color.Black.copy(alpha = 0.35f)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            ShiftStatItem(label = "Verified Today", value = "142 kg", color = Color.White)
-                            ShiftStatItem(label = "Shift Earnings", value = "₹1,850", color = LeafCoinGold)
-                            ShiftStatItem(label = "Pending Queue", value = "${availablePickups.size + storeOrders.size}", color = Color.White)
-                            ShiftStatItem(label = "Rating", value = "★ 4.8", color = Color.White)
-                        }
+                    Text(
+                        text = "Agent Pages",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(onClick = { refresh() }, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                     }
                 }
-            }
-
-            item {
-                Text(
-                    text = "Quick Operations",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold
-                )
             }
 
             item {
@@ -222,7 +217,7 @@ fun AgentDashboardScreen() {
                     GlassCard(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { SessionManager.setAgentTab(1) }
+                            .clickable { onNavigateToPickups() }
                     ) {
                         Icon(Icons.Default.LocalShipping, null, tint = EcoEmerald500, modifier = Modifier.size(28.dp))
                         Spacer(modifier = Modifier.height(8.dp))
@@ -233,7 +228,7 @@ fun AgentDashboardScreen() {
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Household requests & store orders",
+                            text = "Swipe & confirm household & store requests",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp
                         )
@@ -242,7 +237,7 @@ fun AgentDashboardScreen() {
                     GlassCard(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { SessionManager.setAgentTab(2) }
+                            .clickable { onNavigateToHistory() }
                     ) {
                         Icon(Icons.Default.Inventory, null, tint = LeafCoinGold, modifier = Modifier.size(28.dp))
                         Spacer(modifier = Modifier.height(8.dp))
@@ -253,53 +248,165 @@ fun AgentDashboardScreen() {
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "History & godown stock gate",
+                            text = "Deposit collected waste & view history",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp
                         )
                     }
                 }
             }
-        }
 
-        // ==========================================
-        // PAGE 1: PICKUPS & P2P STORE ORDERS PAGE
-        // ==========================================
-        if (agentTab == 1) {
-            item {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Doorstep Pickups & Store Orders",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.ExtraBold
-                )
+            if (availablePickups.isNotEmpty() || storeOrders.isNotEmpty()) {
+                item {
+                    GlassCard(
+                        modifier = Modifier.clickable { onNavigateToPickups() }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Live Requests in ${profile?.district ?: "District"}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = EcoEmerald500,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "${availablePickups.size} waste pickups and ${storeOrders.count { it.assignedAgentId == null }} store orders waiting for acceptance.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Icon(Icons.Default.ChevronRight, null, tint = EcoEmerald500)
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        EcoButton(
+                            text = "Open Pickups Queue",
+                            icon = Icons.Default.LocalShipping,
+                            onClick = onNavigateToPickups
+                        )
+                    }
+                }
             }
+        }
+    }
 
-            // 1A. Upcycled P2P Store Seller Pickups & Delivery Orders
+    if (popupNotice != null) {
+        EcoPopupDialog(
+            title = popupNotice!!.first,
+            message = popupNotice!!.second,
+            onDismiss = { popupNotice = null }
+        )
+    }
+}
+
+// =========================================================================
+// PAGE 2: AGENT DOORSTEP PICKUPS & STORE ORDERS (Swipe-to-Accept + Confirm Modal)
+// =========================================================================
+@Composable
+fun AgentPickupsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val profile by SessionManager.currentProfile.collectAsState()
+    val agentDetails by SessionManager.agentDetails.collectAsState()
+    val realtimeTick by SessionManager.realtimeTick.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    var availablePickups by remember { mutableStateOf<List<PickupRequest>>(emptyList()) }
+    var activePickups by remember { mutableStateOf<List<PickupRequest>>(emptyList()) }
+    var storeOrders by remember { mutableStateOf<List<MarketplaceOrder>>(emptyList()) }
+    var selectedPickupForWeighing by remember { mutableStateOf<PickupRequest?>(null) }
+    var actualScaleWeight by remember { mutableStateOf("") }
+    var pickupPendingConfirm by remember { mutableStateOf<PickupRequest?>(null) }
+    var orderPendingConfirm by remember { mutableStateOf<MarketplaceOrder?>(null) }
+    var popupNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    fun refresh() {
+        scope.launch {
+            val zones = agentDetails?.assignedZones ?: listOf("682001", "682030", "676505")
+            val dist = profile?.district
+            availablePickups = SupabaseClient.getAgentAvailablePickups(zones, dist)
+            storeOrders = SupabaseClient.getAgentMarketplaceOrders(profile?.id, dist)
+            if (profile != null) {
+                activePickups = SupabaseClient.getAgentActivePickups(profile!!.id)
+            }
+        }
+    }
+
+    fun dialPhone(phone: String?) {
+        val cleanPhone = phone?.takeIf { it.isNotBlank() } ?: "+919847012345"
+        try {
+            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanPhone")))
+        } catch (_: Exception) {}
+    }
+
+    LaunchedEffect(profile?.id, realtimeTick) {
+        refresh()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        EcoTopAppBar(
+            title = "Doorstep Pickups",
+            subtitle = "${profile?.district ?: "Malappuram"} Zone • Store & Waste",
+            onBack = onBack,
+            actions = {
+                IconButton(onClick = { refresh() }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // 1A. Upcycled P2P Store Orders
             item {
-                Text(
-                    text = "🛍️ P2P Store Seller Pickups (${storeOrders.size})",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "P2P Store Orders (${storeOrders.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${profile?.district ?: "Malappuram"} Zone",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                }
             }
 
             if (storeOrders.isEmpty()) {
                 item {
                     GlassCard {
                         Text(
-                            text = "No P2P craft store orders awaiting pickup from sellers.",
+                            text = "No upcycled store orders in ${profile?.district ?: "your district"} right now.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp
                         )
                     }
                 }
             } else {
-                items(storeOrders) { order ->
+                items(storeOrders, key = { "order_${it.id}" }, contentType = { "store_order" }) { order ->
+                    val needsAcceptance = order.status.lowercase() == "placed" && order.assignedAgentId == null
                     val nextStatusPair = when (order.status.lowercase()) {
-                        "placed" -> "picked_up" to "Mark Picked Up"
+                        "accepted" -> "picked_up" to "Mark Picked Up"
                         "picked_up" -> "processing" to "Mark Processing"
                         "processing" -> "shipped" to "Mark Shipped"
                         "shipped" -> "completed" to "Mark Completed ✓"
@@ -319,7 +426,7 @@ fun AgentDashboardScreen() {
                             )
                             StatusBadge(
                                 text = order.status.replace("_", " ").uppercase(),
-                                color = if (order.status == "completed") EcoEmerald500 else LeafCoinGold
+                                color = if (order.status == "completed") EcoEmerald500 else if (needsAcceptance) TechBlue else LeafCoinGold
                             )
                         }
                         if (order.itemsSummary.isNotBlank()) {
@@ -327,18 +434,28 @@ fun AgentDashboardScreen() {
                             Text(order.itemsSummary, color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                         }
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text("Deliver To: ${order.deliveryAddress}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                        Text("District: ${order.district ?: profile?.district ?: "Local"} • Deliver To: ${order.deliveryAddress}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                         Text("Amount: ₹${order.totalAmount.toInt()} (${order.paymentMethod})", color = EcoEmerald500, fontWeight = FontWeight.Bold, fontSize = 12.sp)
 
-                        if (nextStatusPair != null) {
+                        if (needsAcceptance) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            AnimatedSwipeToAcceptButton(
+                                text = "Swipe to Accept Order",
+                                thumbColor = TechBlue,
+                                trackColor = TechBlue.copy(alpha = 0.14f),
+                                onSwiped = { orderPendingConfirm = order }
+                            )
+                        } else if (nextStatusPair != null) {
                             Spacer(modifier = Modifier.height(10.dp))
                             EcoButton(
                                 text = nextStatusPair.second,
                                 icon = Icons.Default.LocalShipping,
                                 onClick = {
                                     scope.launch {
-                                        SupabaseClient.updateMarketplaceOrderStatus(order.id, nextStatusPair.first)
-                                        popupNotice = "Order Status Updated!" to "Order #${order.id.take(8).uppercase()} is now ${nextStatusPair.first.replace("_", " ").uppercase()}."
+                                        SupabaseClient.updateMarketplaceOrderStatus(order.id, nextStatusPair.first, profile, agentDetails)
+                                        val msg = "Order #${order.id.take(8).uppercase()} is now ${nextStatusPair.first.replace("_", " ").uppercase()}."
+                                        SessionManager.notifyEvent(context, "Order Status Updated!", msg, PopupType.SUCCESS, pushNotification = true)
+                                        popupNotice = "Order Status Updated!" to msg
                                         refresh()
                                     }
                                 }
@@ -363,14 +480,14 @@ fun AgentDashboardScreen() {
                 item {
                     GlassCard {
                         Text(
-                            text = "No active waste pickups assigned yet. Accept a nearby household request below.",
+                            text = "No active waste pickups assigned yet. Swipe to accept a nearby household request below.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp
                         )
                     }
                 }
             } else {
-                items(activePickups) { req ->
+                items(activePickups, key = { "active_${it.id}" }, contentType = { "active_pickup" }) { req ->
                     GlassCard {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -381,13 +498,17 @@ fun AgentDashboardScreen() {
                                 text = req.user?.fullName ?: "Household Pickup",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            Spacer(modifier = Modifier.width(8.dp))
                             StatusBadge(text = req.status.replace("_", " ").uppercase(), color = EcoEmerald500)
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(text = "Address: ${req.pickupAddress}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                        Text(text = "Est. Weight: ${req.totalEstimatedWeight} kg • Est. ₹${req.totalEstimatedAmount}", color = LeafCoinGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(text = "Est. Weight: ${req.totalEstimatedWeight} kg • Est. ₹${req.totalEstimatedAmount.toInt()}", color = LeafCoinGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
@@ -399,25 +520,40 @@ fun AgentDashboardScreen() {
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Call")
                             }
+                            if (req.status == "agent_assigned") {
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            SupabaseClient.markAtDoorstep(req.id)
+                                            SessionManager.showPopup("Arrived at Doorstep", "Citizen notified you are at the doorstep.", PopupType.INFO)
+                                            refresh()
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1.1f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("At Doorstep", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
                             Button(
                                 onClick = {
                                     selectedPickupForWeighing = req
                                     actualScaleWeight = "${req.totalEstimatedWeight}"
                                 },
-                                modifier = Modifier.weight(1.4f),
+                                modifier = Modifier.weight(1.3f),
                                 colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Icon(Icons.Default.Balance, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Weigh & Pay", color = Color.White, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Weigh", color = Color.White, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
             }
 
-            // 1C. Nearby Household Requests
+            // 1C. Nearby Household Requests (Swipe to Accept)
             item {
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
@@ -450,14 +586,14 @@ fun AgentDashboardScreen() {
                     }
                 }
             } else {
-                items(availablePickups) { req ->
+                items(availablePickups, key = { "avail_${it.id}" }, contentType = { "available_pickup" }) { req ->
                     GlassCard {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "Est. ₹${req.totalEstimatedAmount}",
+                                text = "Est. ₹${req.totalEstimatedAmount.toInt()}",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = EcoEmerald500,
                                 fontWeight = FontWeight.Bold
@@ -465,60 +601,249 @@ fun AgentDashboardScreen() {
                             StatusBadge(text = "${req.totalEstimatedWeight} kg", color = TechBlue)
                         }
                         Spacer(modifier = Modifier.height(6.dp))
+                        if (req.user != null) {
+                            Text(text = "Citizen: ${req.user.fullName} (${req.user.mobile})", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                         Text(text = "Pickup Location: ${req.pickupAddress}", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
-                        Text(text = "Pincode: ${req.pincode} · Nearby Dispatch", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                        Text(text = "District: ${req.district ?: profile?.district ?: "Local"} • Pincode: ${req.pincode}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        EcoButton(
-                            text = "Accept & Start Navigation",
-                            icon = Icons.Default.CheckCircle,
-                            onClick = {
-                                scope.launch {
-                                    if (profile != null) {
-                                        SupabaseClient.acceptPickup(req.id, profile!!.id)
-                                        popupNotice = "Pickup Accepted!" to "Added to your active pickups list."
-                                        refresh()
-                                    }
-                                }
-                            }
+                        AnimatedSwipeToAcceptButton(
+                            text = "Swipe to Accept Pickup",
+                            thumbColor = EcoEmerald600,
+                            trackColor = EcoEmerald600.copy(alpha = 0.14f),
+                            onSwiped = { pickupPendingConfirm = req }
                         )
                     }
                 }
             }
         }
+    }
 
-        // ==========================================
-        // PAGE 2: HISTORY & GODOWN ENTRY GATE
-        // ==========================================
-        if (agentTab == 2) {
-            item {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "History & Godown Stock Gate",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text(
-                    text = "Collected waste batches must be formally unloaded and accepted into Godown Stock.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+    // Confirmation Modal for Waste Pickup Accept
+    if (pickupPendingConfirm != null) {
+        val req = pickupPendingConfirm!!
+        AlertDialog(
+            onDismissRequest = { pickupPendingConfirm = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            icon = {
+                Icon(Icons.Default.LocalShipping, null, tint = EcoEmerald500, modifier = Modifier.size(32.dp))
+            },
+            title = { Text("Confirm Pickup Acceptance", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Accept this household waste pickup request?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                    Text("Citizen: ${req.user?.fullName ?: "Household User"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Address: ${req.pickupAddress}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Estimate: ${req.totalEstimatedWeight} kg • ₹${req.totalEstimatedAmount.toInt()}", fontSize = 12.sp, color = EcoEmerald500, fontWeight = FontWeight.Bold)
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                    onClick = {
+                        pickupPendingConfirm = null
+                        scope.launch {
+                            val agentProf = profile ?: return@launch
+                            SupabaseClient.acceptPickup(req.id, agentProf, agentDetails)
+                            SessionManager.notifyEvent(
+                                context = context,
+                                title = "Pickup Accepted!",
+                                message = "Assigned to ${agentProf.fullName} (${agentDetails?.vehicleNumber ?: "Verified Van"}).",
+                                type = PopupType.SUCCESS,
+                                pushNotification = true
+                            )
+                            popupNotice = "Pickup Accepted!" to "Added to your active pickups list. Citizen can now see your live details."
+                            refresh()
+                        }
+                    }
+                ) {
+                    Text("Confirm & Accept", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickupPendingConfirm = null }) {
+                    Text("Cancel")
+                }
             }
+        )
+    }
 
+    // Confirmation Modal for Store Order Accept
+    if (orderPendingConfirm != null) {
+        val order = orderPendingConfirm!!
+        AlertDialog(
+            onDismissRequest = { orderPendingConfirm = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            icon = {
+                Icon(Icons.Default.ShoppingBag, null, tint = TechBlue, modifier = Modifier.size(32.dp))
+            },
+            title = { Text("Confirm Order Acceptance", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Accept Order #${order.id.take(8).uppercase()}?", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                    if (order.itemsSummary.isNotBlank()) {
+                        Text(order.itemsSummary, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("Deliver To: ${order.deliveryAddress}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("COD Collect: ₹${order.totalAmount.toInt()}", fontSize = 12.sp, color = EcoEmerald500, fontWeight = FontWeight.Bold)
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = TechBlue),
+                    onClick = {
+                        orderPendingConfirm = null
+                        scope.launch {
+                            val agentProf = profile ?: return@launch
+                            SupabaseClient.acceptMarketplaceOrder(order.id, agentProf, agentDetails)
+                            val msg = "Accepted Order #${order.id.take(8).uppercase()}! Buyer can now see your live status & details."
+                            SessionManager.notifyEvent(context, "Order Accepted ✓", msg, PopupType.SUCCESS, pushNotification = true)
+                            popupNotice = "Order Accepted ✓" to msg
+                            refresh()
+                        }
+                    }
+                ) {
+                    Text("Confirm & Accept", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { orderPendingConfirm = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Spot Scale Weighing & Doorstep Payout Dialog
+    if (selectedPickupForWeighing != null) {
+        val req = selectedPickupForWeighing!!
+        AlertDialog(
+            onDismissRequest = { selectedPickupForWeighing = null },
+            title = { Text("Doorstep Precision Scale Weighing", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) },
+            text = {
+                Column {
+                    Text(
+                        text = "Enter actual weight measured on your certified portable scale:",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = actualScaleWeight,
+                        onValueChange = { actualScaleWeight = it },
+                        label = { Text("Actual Scale Weight (kg)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val weightDouble = actualScaleWeight.toDoubleOrNull() ?: req.totalEstimatedWeight
+                    val calculatedAmount = weightDouble * 18.0
+                    Text(
+                        text = "Calculated Payout: ₹${String.format(java.util.Locale.US, "%.2f", calculatedAmount)} (Rate: ₹18.00/kg)",
+                        color = LeafCoinGold,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        scope.launch {
+                            val weight = actualScaleWeight.toDoubleOrNull() ?: req.totalEstimatedWeight
+                            val finalAmount = weight * 18.0
+                            SupabaseClient.completePickupAndPayCash(req, profile?.id ?: "agent", weight, finalAmount)
+                            val msg = "₹${String.format(java.util.Locale.US, "%.2f", finalAmount)} credited to household."
+                            SessionManager.notifyEvent(context, "Weighing Complete!", msg, PopupType.SUCCESS, pushNotification = true)
+                            popupNotice = "Weighing Complete!" to msg
+                            selectedPickupForWeighing = null
+                            refresh()
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600)
+                ) {
+                    Text("Confirm Scale & Payout", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { selectedPickupForWeighing = null }) {
+                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            containerColor = MaterialTheme.colorScheme.surface
+        )
+    }
+
+    if (popupNotice != null) {
+        EcoPopupDialog(
+            title = popupNotice!!.first,
+            message = popupNotice!!.second,
+            onDismiss = { popupNotice = null }
+        )
+    }
+}
+
+// =========================================================================
+// PAGE 3: AGENT HISTORY & GODOWN ENTRY GATE (Real Route: agent_history)
+// =========================================================================
+@Composable
+fun AgentHistoryScreen(onBack: () -> Unit) {
+    val profile by SessionManager.currentProfile.collectAsState()
+    val realtimeTick by SessionManager.realtimeTick.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    var godownItems by remember { mutableStateOf<List<GodownInventoryItem>>(emptyList()) }
+    var popupNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    fun refresh() {
+        scope.launch {
+            if (profile != null) {
+                godownItems = SupabaseClient.getGodownStockForAgent(profile!!.id)
+            }
+        }
+    }
+
+    LaunchedEffect(profile?.id, realtimeTick) {
+        refresh()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        EcoTopAppBar(
+            title = "History & Godown",
+            subtitle = "Unload & verify collected batches",
+            onBack = onBack,
+            actions = {
+                IconButton(onClick = { refresh() }, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Godown Stock", tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clipToBounds()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(top = 14.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
             if (godownItems.isEmpty()) {
                 item {
-                    GlassCard {
-                        Text(
-                            text = "No pending batches in vehicle trunk. Complete doorstep pickups to deposit godown stock.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 12.sp
-                        )
-                    }
+                    EmptyStateCard(
+                        icon = Icons.Default.Warehouse,
+                        title = "No Godown Batches Yet",
+                        subtitle = "Complete doorstep pickups to deposit weighed recyclables into the central godown."
+                    )
                 }
             } else {
-                items(godownItems) { item ->
+                items(godownItems, key = { it.id }, contentType = { "godown_item" }) { item ->
                     GlassCard {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -536,7 +861,9 @@ fun AgentDashboardScreen() {
                                     onClick = {
                                         scope.launch {
                                             SupabaseClient.acceptToGodownStock(item.id)
-                                            popupNotice = "Deposited to Godown!" to "Accepted ${item.verifiedWeightKg} kg into Central Godown!"
+                                            val msg = "Accepted ${item.verifiedWeightKg} kg into Central Godown!"
+                                            SessionManager.showPopup("Deposited to Godown!", msg, PopupType.SUCCESS)
+                                            popupNotice = "Deposited to Godown!" to msg
                                             refresh()
                                         }
                                     },
@@ -553,66 +880,6 @@ fun AgentDashboardScreen() {
                 }
             }
         }
-
-        item { Spacer(modifier = Modifier.height(90.dp)) }
-    }
-
-    // Spot Scale Weighing & Doorstep Payout Dialog
-    if (selectedPickupForWeighing != null) {
-        val req = selectedPickupForWeighing!!
-        AlertDialog(
-            onDismissRequest = { selectedPickupForWeighing = null },
-            title = { Text("Doorstep Precision Scale Weighing", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold) },
-            text = {
-                Column {
-                    Text(
-                        text = "Enter actual weight measured on your certified portable Bluetooth scale:",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 12.sp
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = actualScaleWeight,
-                        onValueChange = { actualScaleWeight = it },
-                        label = { Text("Actual Scale Weight (kg)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    val weightDouble = actualScaleWeight.toDoubleOrNull() ?: req.totalEstimatedWeight
-                    val calculatedAmount = weightDouble * 18.0
-                    Text(
-                        text = "Calculated Payout: ₹${String.format("%.2f", calculatedAmount)} (Rate: ₹18.00/kg)",
-                        color = LeafCoinGold,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        scope.launch {
-                            val weight = actualScaleWeight.toDoubleOrNull() ?: req.totalEstimatedWeight
-                            val finalAmount = weight * 18.0
-                            SupabaseClient.completePickupAndPayCash(req, profile?.id ?: "agent", weight, finalAmount)
-                            popupNotice = "Weighing Complete!" to "₹${String.format("%.2f", finalAmount)} credited to household."
-                            selectedPickupForWeighing = null
-                            refresh()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600)
-                ) {
-                    Text("Confirm Scale & Payout", color = Color.White, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { selectedPickupForWeighing = null }) {
-                    Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            },
-            containerColor = MaterialTheme.colorScheme.surface
-        )
     }
 
     if (popupNotice != null) {

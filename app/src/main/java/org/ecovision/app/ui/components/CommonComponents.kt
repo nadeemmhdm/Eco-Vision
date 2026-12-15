@@ -1,18 +1,18 @@
 package org.ecovision.app.ui.components
 
-import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,26 +29,37 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.style.TextAlign
-import coil.compose.AsyncImage
-import kotlinx.coroutines.launch
-import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import coil.compose.AsyncImage
+import kotlin.math.roundToInt
 import org.ecovision.app.R
+import org.ecovision.app.data.AdminNotification
 import org.ecovision.app.data.EcoVoucher
+import org.ecovision.app.data.InAppPopupMessage
+import org.ecovision.app.data.PopupType
 import org.ecovision.app.data.Profile
 import org.ecovision.app.data.SessionManager
 import org.ecovision.app.data.UserRole
@@ -60,14 +72,163 @@ import org.ecovision.app.theme.*
 fun EcoVisionAppLogo(
     modifier: Modifier = Modifier,
     size: androidx.compose.ui.unit.Dp = 48.dp,
-    contentScale: ContentScale = ContentScale.Fit
+    contentScale: ContentScale = ContentScale.Fit,
+    framed: Boolean = true
 ) {
+    val shape = RoundedCornerShape(26)
     Image(
         painter = painterResource(id = R.drawable.app_logo),
         contentDescription = "EcoVision Logo",
-        modifier = modifier.size(size),
+        modifier = modifier
+            .size(size)
+            .then(
+                if (framed) {
+                    Modifier
+                        .clip(shape)
+                        .background(Color.White)
+                        .border(1.dp, EcoEmerald400.copy(alpha = 0.45f), shape)
+                        .padding(3.dp)
+                } else {
+                    Modifier
+                }
+            ),
         contentScale = contentScale
     )
+}
+
+/**
+ * Animated EcoVision Brand Emblem with ambient breathing halo & subtle vertical float.
+ */
+@Composable
+fun AnimatedEcoLogo(
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 64.dp,
+    glowColor: Color = EcoEmerald500,
+    enableFloat: Boolean = true
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "eco_logo_motion")
+    val pulseScale by infiniteTransition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 1.05f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eco_logo_scale"
+    )
+    val glowAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.16f,
+        targetValue = 0.42f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eco_logo_glow"
+    )
+    val floatY by infiniteTransition.animateFloat(
+        initialValue = if (enableFloat) -3f else 0f,
+        targetValue = if (enableFloat) 3f else 0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eco_logo_float"
+    )
+
+    Box(
+        modifier = modifier
+            .size(size + 8.dp)
+            .offset(y = floatY.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .scale(pulseScale)
+                .clip(CircleShape)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(glowColor.copy(alpha = glowAlpha), Color.Transparent)
+                    )
+                )
+        )
+        EcoVisionAppLogo(
+            size = size,
+            framed = true
+        )
+    }
+}
+
+/**
+ * Pulsing live indicator dot with expanding ripple ring.
+ */
+@Composable
+fun PulsingLiveDot(
+    color: Color = EcoEmerald500,
+    dotSize: androidx.compose.ui.unit.Dp = 8.dp
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "live_dot")
+    val ringScale by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 2.2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "live_dot_scale"
+    )
+    val ringAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.7f,
+        targetValue = 0.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "live_dot_alpha"
+    )
+    Box(
+        modifier = Modifier.size(dotSize * 2.2f),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(dotSize)
+                .scale(ringScale)
+                .clip(CircleShape)
+                .background(color.copy(alpha = ringAlpha))
+        )
+        Box(
+            modifier = Modifier
+                .size(dotSize)
+                .clip(CircleShape)
+                .background(color)
+        )
+    }
+}
+
+/**
+ * Subtle Fade + Vertical Slide entrance wrapper for cards & sections.
+ */
+@Composable
+fun FadeSlideIn(
+    delayMillis: Int = 0,
+    content: @Composable () -> Unit
+) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (delayMillis > 0) kotlinx.coroutines.delay(delayMillis.toLong())
+        visible = true
+    }
+    AnimatedVisibility(
+        visible = visible,
+        enter = androidx.compose.animation.fadeIn(tween(340, easing = FastOutSlowInEasing)) +
+            androidx.compose.animation.slideInVertically(
+                initialOffsetY = { it / 8 },
+                animationSpec = tween(360, easing = FastOutSlowInEasing)
+            )
+    ) {
+        content()
+    }
 }
 
 /**
@@ -138,9 +299,9 @@ fun BoxIcon(
     modifier: Modifier = Modifier,
     size: androidx.compose.ui.unit.Dp = 36.dp,
     iconSize: androidx.compose.ui.unit.Dp = 20.dp,
-    boxColor: Color = Slate800,
-    iconColor: Color = EcoEmerald400,
-    borderColor: Color = CardBorderBright,
+    boxColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    iconColor: Color = MaterialTheme.colorScheme.primary,
+    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
     cornerRadius: androidx.compose.ui.unit.Dp = 10.dp
 ) {
     Box(
@@ -311,8 +472,8 @@ fun RoleSwitcherPill() {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(Slate850)
-            .border(1.dp, CardBorder, RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
             .padding(4.dp),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -340,7 +501,200 @@ fun RoleSwitcherPill() {
                     text = label,
                     fontSize = 11.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                    color = if (isSelected) Color.White else Slate400
+                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Clean, conflict-free Top App Bar that extends behind the status bar and adds
+ * statusBarsPadding() internally so there are zero double-padding gaps or status bar overlaps.
+ */
+@Composable
+fun EcoTopAppBar(
+    title: String,
+    subtitle: String? = null,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(2f)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onBack != null) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                } else {
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    content = actions
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), thickness = 0.75.dp)
+        }
+    }
+}
+
+@Composable
+fun SectionHeaderRow(
+    title: String,
+    subtitle: String? = null,
+    actionText: String? = null,
+    onActionClick: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                fontWeight = FontWeight.ExtraBold
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        if (actionText != null && onActionClick != null) {
+            Surface(
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable { onActionClick() }
+            ) {
+                Text(
+                    text = actionText,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun EmptyStateCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    accentColor: Color = EcoEmerald500,
+    ctaText: String? = null,
+    onCtaClick: (() -> Unit)? = null
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "empty_float")
+    val floatY by infiniteTransition.animateFloat(
+        initialValue = -3f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "empty_float_y"
+    )
+
+    GlassCard {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier
+                    .offset(y = floatY.dp)
+                    .size(60.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(accentColor.copy(alpha = 0.14f))
+                    .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(18.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accentColor, modifier = Modifier.size(30.dp))
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                lineHeight = 17.sp
+            )
+            if (ctaText != null && onCtaClick != null) {
+                Spacer(modifier = Modifier.height(14.dp))
+                EcoButton(
+                    text = ctaText,
+                    onClick = onCtaClick,
+                    modifier = Modifier.fillMaxWidth(0.85f)
                 )
             }
         }
@@ -360,10 +714,10 @@ fun GlassCard(
             .border(1.dp, borderColor, RoundedCornerShape(20.dp)),
         shape = RoundedCornerShape(20.dp),
         color = backgroundColor,
-        shadowElevation = 3.dp
+        shadowElevation = 2.dp
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.padding(18.dp),
             content = content
         )
     }
@@ -375,21 +729,29 @@ fun StitchSkeletonCard(
     height: androidx.compose.ui.unit.Dp = 110.dp
 ) {
     val infiniteTransition = rememberInfiniteTransition(label = "skeleton_shimmer")
-    val alpha by infiniteTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.75f,
+    val shimmerShift by infiniteTransition.animateFloat(
+        initialValue = -350f,
+        targetValue = 950f,
         animationSpec = infiniteRepeatable(
-            animation = tween(850, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
+            animation = tween(1150, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
         ),
-        label = "skeleton_alpha"
+        label = "skeleton_shift"
     )
+    val baseColor = MaterialTheme.colorScheme.surfaceVariant
+    val highlightColor = MaterialTheme.colorScheme.surface
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
             .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(baseColor, highlightColor.copy(alpha = 0.85f), baseColor),
+                    start = Offset(shimmerShift, 0f),
+                    end = Offset(shimmerShift + 280f, 180f)
+                )
+            )
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
     )
 }
@@ -402,16 +764,17 @@ fun StatusBadge(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(999.dp))
             .background(backgroundColor)
-            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(8.dp))
+            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
             .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
         Text(
             text = text,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = color
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = color,
+            maxLines = 1
         )
     }
 }
@@ -423,12 +786,13 @@ fun EcoButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     icon: ImageVector? = null,
-    isSecondary: Boolean = false
+    isSecondary: Boolean = false,
+    isLoading: Boolean = false
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) 0.97f else 1.0f,
+        targetValue = if (isPressed && enabled && !isLoading) 0.965f else 1.0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -436,42 +800,77 @@ fun EcoButton(
         label = "btn_press_scale"
     )
 
-    Button(
-        onClick = onClick,
-        enabled = enabled,
+    val containerModifier = if (isSecondary) {
+        Modifier
+            .background(
+                if (enabled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                RoundedCornerShape(999.dp)
+            )
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
+    } else if (enabled) {
+        Modifier.background(
+            Brush.horizontalGradient(
+                colors = listOf(EcoEmerald500, EcoEmerald600, EcoEmerald700)
+            ),
+            RoundedCornerShape(999.dp)
+        )
+    } else {
+        Modifier.background(
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
+            RoundedCornerShape(999.dp)
+        )
+    }
+
+    val fgColor = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+        isSecondary -> MaterialTheme.colorScheme.primary
+        else -> Color.White
+    }
+
+    Surface(
+        onClick = { if (enabled && !isLoading) onClick() },
+        enabled = enabled && !isLoading,
         interactionSource = interactionSource,
+        shape = RoundedCornerShape(999.dp),
+        color = Color.Transparent,
+        shadowElevation = if (enabled && !isSecondary) 4.dp else 0.dp,
         modifier = modifier
             .fillMaxWidth()
             .height(50.dp)
-            .scale(pressScale),
-        shape = RoundedCornerShape(999.dp),
-        elevation = ButtonDefaults.buttonElevation(
-            defaultElevation = if (isSecondary) 0.dp else 4.dp,
-            pressedElevation = 1.dp
-        ),
-        colors = ButtonDefaults.buttonColors(
-            containerColor = if (isSecondary) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.primary,
-            contentColor = if (isSecondary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimary,
-            disabledContainerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-        )
+            .scale(pressScale)
+            .clip(RoundedCornerShape(999.dp))
+            .then(containerModifier)
     ) {
         Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            if (icon != null) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    color = fgColor,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            } else if (icon != null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    modifier = Modifier.size(20.dp)
+                    tint = fgColor,
+                    modifier = Modifier.size(19.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
             }
             Text(
                 text = text,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                color = fgColor,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -481,10 +880,11 @@ fun EcoButton(
 fun DisclaimerBanner(
     text: String = "Physical Weighing Scale Disclaimer: AI estimation is approximate. Final cash payout will be determined only after the Pickup Agent weighs the batch on a certified physical scale."
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Surface(
-        color = Color(0xFF2E1A04),
+        color = if (isDark) Color(0xFF2E1A04) else Color(0xFFFEF3C7),
         shape = RoundedCornerShape(12.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF78350F)),
+        border = androidx.compose.foundation.BorderStroke(1.dp, if (isDark) Color(0xFF78350F) else Color(0xFFF59E0B).copy(alpha = 0.5f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -494,7 +894,7 @@ fun DisclaimerBanner(
             Icon(
                 imageVector = Icons.Default.Info,
                 contentDescription = "Notice",
-                tint = LeafCoinGold,
+                tint = if (isDark) LeafCoinGold else Color(0xFFB45309),
                 modifier = Modifier
                     .size(20.dp)
                     .padding(top = 2.dp)
@@ -504,7 +904,7 @@ fun DisclaimerBanner(
                 text = text,
                 fontSize = 12.sp,
                 lineHeight = 16.sp,
-                color = Color(0xFFFDE68A)
+                color = if (isDark) Color(0xFFFDE68A) else Color(0xFF78350F)
             )
         }
     }
@@ -564,7 +964,6 @@ fun ThresholdProgressBar(
  * - Driver profile (Photo/Avatar, verified badge, rating) + Vehicle badge (Plate, Model)
  * - 3 Action pills: Call, Chat, Verify Vehicle / Action
  */
-@SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun Image3PickupLiveCard(
     modifier: Modifier = Modifier,
@@ -572,10 +971,10 @@ fun Image3PickupLiveCard(
     isOnTime: Boolean = true,
     step: Int = 3, // 1: Request Placed, 2: Agent Assigned, 3: On the Way, 4: Arriving Soon
     etaMinutes: Int = 12,
-    agentName: String = "Rafiq Khan",
+    agentName: String = "Awaiting Agent",
     agentRole: String = "Pickup Agent",
-    agentRating: String = "4.8 (124 ratings)",
-    vehiclePlate: String = "KL-07-AB-1234",
+    agentRating: String = "5.0",
+    vehiclePlate: String = "Pending",
     vehicleType: String = "Green Van",
     addressText: String? = null,
     onCallClick: () -> Unit = {},
@@ -584,30 +983,61 @@ fun Image3PickupLiveCard(
     verifyButtonText: String = "Verify Vehicle",
     verifyButtonIcon: ImageVector = Icons.Default.VerifiedUser
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val context = LocalContext.current
+
+    // Native 60fps route animation
+    val routeTransition = rememberInfiniteTransition(label = "live_route_motion")
+    val truckProgress by routeTransition.animateFloat(
+        initialValue = 0.22f,
+        targetValue = 0.78f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(4200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "truck_progress"
+    )
+    val dashPhase by routeTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 40f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "dash_phase"
+    )
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(22.dp))
             .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(22.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         // 1. Top Green Scheduled Banner
         Surface(
-            color = EcoEmerald600,
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
+            color = Color.Transparent,
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(EcoEmerald700, EcoEmerald600, EcoEmerald500)
+                    )
+                )
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f)),
+                        .background(Color.White.copy(alpha = 0.20f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -627,20 +1057,20 @@ fun Image3PickupLiveCard(
                     )
                     Text(
                         text = scheduledSlot,
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = Color.White.copy(alpha = 0.88f),
                         fontSize = 11.sp
                     )
                 }
                 if (isOnTime) {
                     Surface(
-                        color = Color(0xFF064E3B),
-                        shape = RoundedCornerShape(12.dp)
+                        color = Color(0xFF022C22).copy(alpha = 0.72f),
+                        shape = RoundedCornerShape(999.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(12.dp))
+                            Icon(Icons.Default.Check, null, tint = EcoEmerald300, modifier = Modifier.size(12.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("On Time", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
@@ -656,23 +1086,18 @@ fun Image3PickupLiveCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Track Your Pickup",
+                text = "Pickup Progress",
                 color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.Bold,
-                fontSize = 16.sp
+                fontSize = 15.sp
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(EcoEmerald500)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
+                PulsingLiveDot(color = EcoEmerald500, dotSize = 7.dp)
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "Live Tracking",
+                    text = "Live GPS Tracking",
                     color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     fontSize = 11.sp
                 )
             }
@@ -705,8 +1130,8 @@ fun Image3PickupLiveCard(
                         contentAlignment = Alignment.Center
                     ) {
                         when {
-                            isCompleted -> Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                            isActive -> Icon(Icons.Default.LocalShipping, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            isCompleted -> Icon(Icons.Default.Check, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                            isActive -> Icon(Icons.Default.LocalShipping, null, tint = Color.White, modifier = Modifier.size(15.dp))
                             else -> Icon(Icons.Default.Home, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
                         }
                     }
@@ -722,211 +1147,211 @@ fun Image3PickupLiveCard(
                 }
 
                 if (i < 4) {
+                    val connectorFill by animateFloatAsState(
+                        targetValue = if (step > i) 1f else 0f,
+                        animationSpec = tween(500, easing = FastOutSlowInEasing),
+                        label = "step_conn_$i"
+                    )
                     Box(
                         modifier = Modifier
-                            .weight(0.7f)
-                            .height(2.dp)
-                            .background(if (step > i) EcoEmerald500 else MaterialTheme.colorScheme.outlineVariant)
-                            .padding(bottom = 12.dp)
-                    )
+                            .weight(0.65f)
+                            .padding(bottom = 18.dp)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .fillMaxWidth(connectorFill)
+                                .background(EcoEmerald500)
+                        )
+                    }
                 }
             }
         }
 
-        // 4. Interactive Live Route Map with Real Road Network & Floating ETA Pill
-        val context = LocalContext.current
+        // 4. Native 60fps Animated Live Route Map Canvas (Zero WebView lag or blank tiles)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(170.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xFF0F172A))
-                .border(1.dp, CardBorder, RoundedCornerShape(14.dp))
+                .height(164.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (isDark) Color(0xFF0A1624) else Color(0xFFE7F2EC))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
         ) {
-            // Real Interactive Map (Leaflet with OSM / Carto Real Road Network)
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.loadWithOverviewMode = true
-                        settings.useWideViewPort = true
-                        val mapHtml = """
-                            <!DOCTYPE html>
-                            <html>
-                            <head>
-                                <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-                                <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-                                <style>
-                                    html, body, #map { height: 100%; width: 100%; margin: 0; padding: 0; background: #e2e8f0; }
-                                    .leaflet-control-attribution, .leaflet-control-zoom { display: none !important; }
-                                    .pulse-truck {
-                                        background: #16a34a;
-                                        color: white;
-                                        border: 2px solid white;
-                                        border-radius: 50%;
-                                        display: flex;
-                                        align-items: center;
-                                        justify-content: center;
-                                        font-size: 16px;
-                                        box-shadow: 0 4px 10px rgba(0,0,0,0.35);
-                                    }
-                                    .dest-house {
-                                        background: #0f172a;
-                                        color: #22c55e;
-                                        border: 2px solid white;
-                                        border-radius: 50%;
-                                        display: flex;
-                                        align-items: center;
-                                        justify-content: center;
-                                        font-size: 16px;
-                                        box-shadow: 0 4px 10px rgba(0,0,0,0.35);
-                                    }
-                                </style>
-                            </head>
-                            <body>
-                                <div id="map"></div>
-                                <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-                                <script>
-                                    try {
-                                        var map = L.map('map', { zoomControl: false, attributionControl: false, dragging: true }).setView([11.0520, 76.0715], 14);
-                                        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-                                            maxZoom: 19
-                                        }).addTo(map);
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val roadColor = if (isDark) Color(0xFF16273B) else Color(0xFFFFFFFF)
+                val gridColor = if (isDark) Color(0xFF1D334D).copy(alpha = 0.6f) else Color(0xFFCFE4DA)
+                val parkColor = if (isDark) Color(0xFF0E2A25) else Color(0xFFD2EBDD)
 
-                                        var truckIcon = L.divIcon({ html: '🚛', className: 'pulse-truck', iconSize: [32, 32], iconAnchor: [16, 16] });
-                                        var houseIcon = L.divIcon({ html: '🏠', className: 'dest-house', iconSize: [32, 32], iconAnchor: [16, 16] });
+                // Stylized map green zones
+                drawRoundRect(
+                    color = parkColor,
+                    topLeft = Offset(w * 0.08f, h * 0.18f),
+                    size = Size(w * 0.24f, h * 0.34f),
+                    cornerRadius = CornerRadius(12.dp.toPx())
+                )
+                drawRoundRect(
+                    color = parkColor,
+                    topLeft = Offset(w * 0.68f, h * 0.50f),
+                    size = Size(w * 0.22f, h * 0.34f),
+                    cornerRadius = CornerRadius(12.dp.toPx())
+                )
 
-                                        var truckPos = [11.0470, 76.0660];
-                                        var destPos = [11.0570, 76.0770];
+                // City road network grid
+                for (i in 1..4) {
+                    val y = h * (i / 5f)
+                    drawLine(gridColor, Offset(0f, y), Offset(w, y), strokeWidth = 1.5.dp.toPx())
+                }
+                for (j in 1..5) {
+                    val x = w * (j / 6f)
+                    drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1.5.dp.toPx())
+                }
+                // Main arterial avenue
+                drawLine(roadColor, Offset(0f, h * 0.62f), Offset(w, h * 0.34f), strokeWidth = 8.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(roadColor, Offset(w * 0.36f, 0f), Offset(w * 0.56f, h), strokeWidth = 6.dp.toPx(), cap = StrokeCap.Round)
 
-                                        var truckMarker = L.marker(truckPos, { icon: truckIcon }).addTo(map);
-                                        var destMarker = L.marker(destPos, { icon: houseIcon }).addTo(map);
+                // Curved route from Truck Start (bottom-left) to Destination Home (top-right)
+                val p0 = Offset(w * 0.16f, h * 0.72f)
+                val p1 = Offset(w * 0.44f, h * 0.78f)
+                val p2 = Offset(w * 0.56f, h * 0.30f)
+                val p3 = Offset(w * 0.84f, h * 0.36f)
 
-                                        var routePoints = [
-                                            truckPos,
-                                            [11.0490, 76.0685],
-                                            [11.0520, 76.0715],
-                                            [11.0545, 76.0745],
-                                            destPos
-                                        ];
+                val routePath = Path().apply {
+                    moveTo(p0.x, p0.y)
+                    cubicTo(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y)
+                }
 
-                                        var routeLine = L.polyline(routePoints, {
-                                            color: '#16a34a',
-                                            weight: 5,
-                                            opacity: 0.9,
-                                            dashArray: '8, 8'
-                                        }).addTo(map);
+                // Soft glow under route
+                drawPath(
+                    path = routePath,
+                    color = EcoEmerald500.copy(alpha = 0.22f),
+                    style = Stroke(width = 10.dp.toPx(), cap = StrokeCap.Round)
+                )
+                // Animated dashed route line
+                drawPath(
+                    path = routePath,
+                    color = EcoEmerald500,
+                    style = Stroke(
+                        width = 4.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f), dashPhase)
+                    )
+                )
 
-                                        map.fitBounds(routeLine.getBounds(), { padding: [35, 35] });
-                                    } catch(e) {}
-                                </script>
-                            </body>
-                            </html>
-                        """.trimIndent()
-                        loadDataWithBaseURL("https://ecovision.org", mapHtml, "text/html", "UTF-8", null)
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                // Destination Home Beacon
+                drawCircle(EcoEmerald500.copy(alpha = 0.22f), radius = 16.dp.toPx(), center = p3)
+                drawCircle(Color.White, radius = 9.dp.toPx(), center = p3)
+                drawCircle(EcoEmerald600, radius = 6.dp.toPx(), center = p3)
 
-            // Real Google Maps Launcher Pill (Top-Right)
+                // Cubic Bezier interpolation for moving truck position
+                val t = truckProgress
+                val u = 1f - t
+                val tx = u * u * u * p0.x + 3 * u * u * t * p1.x + 3 * u * t * t * p2.x + t * t * t * p3.x
+                val ty = u * u * u * p0.y + 3 * u * u * t * p1.y + 3 * u * t * t * p2.y + t * t * t * p3.y
+                val truckPos = Offset(tx, ty)
+
+                drawCircle(EcoEmerald400.copy(alpha = 0.28f), radius = 20.dp.toPx(), center = truckPos)
+                drawCircle(Color.White, radius = 13.dp.toPx(), center = truckPos)
+                drawCircle(EcoEmerald600, radius = 10.dp.toPx(), center = truckPos)
+            }
+
+            // Top-Left Clean Route Status Pill
             Surface(
-                color = Color.Black.copy(alpha = 0.75f),
-                shape = RoundedCornerShape(10.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, CardBorderBright),
+                color = if (isDark) Slate900.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(999.dp),
+                shadowElevation = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    PulsingLiveDot(color = EcoEmerald500, dotSize = 6.dp)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "En Route • 1.8 km",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            // Top-Right Google Maps Launcher Pill
+            Surface(
+                color = Color(0xFF0F172A).copy(alpha = 0.86f),
+                shape = RoundedCornerShape(999.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, EcoEmerald400.copy(alpha = 0.45f)),
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(8.dp)
+                    .padding(10.dp)
+                    .clip(RoundedCornerShape(999.dp))
                     .clickable {
                         try {
                             val mapUri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=11.0570,76.0770&travelmode=driving")
-                            val mapIntent = Intent(Intent.ACTION_VIEW, mapUri)
-                            context.startActivity(mapIntent)
-                        } catch (e: Exception) {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, mapUri))
+                        } catch (_: Exception) {
                             val webUri = Uri.parse("https://maps.google.com/?q=11.0570,76.0770")
                             context.startActivity(Intent(Intent.ACTION_VIEW, webUri))
                         }
                     }
             ) {
                 Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Navigation, null, tint = EcoEmerald400, modifier = Modifier.size(12.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Maps ↗", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+
+            // Bottom-Left Non-Overlapping ETA Floating Badge
+            Surface(
+                color = if (isDark) Slate900.copy(alpha = 0.94f) else Color.White.copy(alpha = 0.96f),
+                shape = RoundedCornerShape(12.dp),
+                shadowElevation = 4.dp,
+                border = androidx.compose.foundation.BorderStroke(1.dp, EcoEmerald500.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.Schedule, null, tint = EcoEmerald500, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (etaMinutes <= 0) "At Doorstep" else "ETA $etaMinutes min",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
+            // Bottom-Right Destination Label
+            Surface(
+                color = if (isDark) Slate900.copy(alpha = 0.88f) else Color.White.copy(alpha = 0.92f),
+                shape = RoundedCornerShape(999.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(10.dp)
+            ) {
+                Row(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Navigation, null, tint = EcoEmerald400, modifier = Modifier.size(13.dp))
+                    Icon(Icons.Default.Home, null, tint = EcoEmerald600, modifier = Modifier.size(12.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Open in Google Maps ↗", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-
-            // Real Live GPS Status Indicator (Bottom-Left)
-            Surface(
-                color = Color.Black.copy(alpha = 0.75f),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(EcoEmerald400)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    Text(
-                        text = "Real GPS Route",
-                        color = Color.White,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            // Moving Vehicle & Floating ETA Pill (Matching Image 3)
-            Column(
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(bottom = 6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Surface(
-                    color = Color.White,
-                    shape = RoundedCornerShape(8.dp),
-                    shadowElevation = 6.dp
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "Arriving in",
-                            fontSize = 9.sp,
-                            color = Slate600,
-                            fontWeight = FontWeight.Medium
-                        )
-                        Text(
-                            text = "$etaMinutes min",
-                            fontSize = 12.sp,
-                            color = Color.Black,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(EcoEmerald600)
-                        .border(1.5.dp, Color.White, RoundedCornerShape(8.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Default.LocalShipping, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Text("Your Location", color = MaterialTheme.colorScheme.onSurface, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -934,7 +1359,7 @@ fun Image3PickupLiveCard(
         // 5. Driver & Vehicle Details Card
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant,
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
             border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -942,11 +1367,10 @@ fun Image3PickupLiveCard(
                 modifier = Modifier.padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Driver Avatar with Verified Checkmark
-                Box(modifier = Modifier.size(46.dp)) {
+                Box(modifier = Modifier.size(44.dp)) {
                     Box(
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(44.dp)
                             .clip(CircleShape)
                             .background(EcoEmerald700),
                         contentAlignment = Alignment.Center
@@ -955,69 +1379,74 @@ fun Image3PickupLiveCard(
                             text = agentName.split(" ").mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString(""),
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp
+                            fontSize = 14.sp
                         )
                     }
                     Box(
                         modifier = Modifier
-                            .size(16.dp)
+                            .size(15.dp)
                             .clip(CircleShape)
                             .background(EcoEmerald400)
-                            .border(1.dp, MaterialTheme.colorScheme.surfaceVariant, CircleShape)
+                            .border(1.5.dp, MaterialTheme.colorScheme.surfaceVariant, CircleShape)
                             .align(Alignment.BottomEnd),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Check, null, tint = Color.Black, modifier = Modifier.size(10.dp))
+                        Icon(Icons.Default.Check, null, tint = Color.Black, modifier = Modifier.size(9.dp))
                     }
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
 
-                Column(modifier = Modifier.weight(1.2f)) {
+                Column(modifier = Modifier.weight(1.25f)) {
                     Text(
                         text = agentName,
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = agentRole,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "★ $agentRating",
                         style = MaterialTheme.typography.bodySmall,
                         color = LeafCoinGold,
-                        fontSize = 11.sp
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
 
                 Box(
                     modifier = Modifier
-                        .height(38.dp)
+                        .height(36.dp)
                         .width(1.dp)
                         .background(MaterialTheme.colorScheme.outlineVariant)
                 )
 
-                Spacer(modifier = Modifier.width(12.dp))
+                Spacer(modifier = Modifier.width(10.dp))
 
-                Column(modifier = Modifier.weight(1.1f)) {
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.LocalShipping, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.LocalShipping, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = vehiclePlate,
-                            style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp
+                            fontSize = 11.sp,
+                            maxLines = 1
                         )
                     }
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = vehicleType,
-                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
@@ -1026,39 +1455,40 @@ fun Image3PickupLiveCard(
         }
 
         if (addressText != null) {
-            Text(
-                text = "Destination: $addressText",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 11.sp
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Place, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = addressText,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
-        // 6. 2 Action Pill Buttons (Direct Platform Call, Verify / Weigh)
+        // 6. 2 Action Pill Buttons
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Button(
+            OutlinedButton(
                 onClick = onCallClick,
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                ),
+                modifier = Modifier.weight(1f).height(44.dp),
                 shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(vertical = 10.dp)
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                Icon(Icons.Default.Phone, null, modifier = Modifier.size(16.dp))
+                Icon(Icons.Default.Phone, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Call", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Call", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
 
             Button(
                 onClick = onVerifyClick,
-                modifier = Modifier.weight(1.6f),
+                modifier = Modifier.weight(1.5f).height(44.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(vertical = 10.dp)
+                shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(verifyButtonIcon, null, tint = Color.White, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
@@ -1079,58 +1509,47 @@ fun EcoFloatingBottomBar(
     onNavigate: (String) -> Unit,
     onCenterScanClick: () -> Unit
 ) {
-    val agentTab by SessionManager.agentTab.collectAsState()
-    val companyTab by SessionManager.companyTab.collectAsState()
-    val adminTab by SessionManager.adminTab.collectAsState()
-
     val item1Selected = when (role) {
-        "company" -> currentRoute == "company_dashboard" && companyTab == 0
-        "admin" -> currentRoute == "admin_dashboard" && adminTab == 0
-        "agent" -> currentRoute == "agent_dashboard" && agentTab == 0
+        "company" -> currentRoute == "company_dashboard"
+        "admin" -> currentRoute == "admin_dashboard"
+        "agent" -> currentRoute == "agent_dashboard"
         else -> currentRoute == "user_home"
     }
     val item2Selected = when (role) {
-        "company" -> currentRoute == "company_dashboard" && companyTab == 1
-        "admin" -> currentRoute == "admin_dashboard" && adminTab == 1
-        "agent" -> currentRoute == "agent_dashboard" && agentTab == 1
+        "company" -> currentRoute == "company_orders"
+        "admin" -> currentRoute == "admin_users"
+        "agent" -> currentRoute == "agent_pickups"
         else -> currentRoute == "virtual_bin"
     }
     val item3Selected = when (role) {
-        "company" -> currentRoute == "company_dashboard" && companyTab == 2
-        "admin" -> currentRoute == "admin_dashboard" && adminTab == 3
-        "agent" -> currentRoute == "agent_dashboard" && agentTab == 2
+        "company" -> currentRoute == "company_esg"
+        "admin" -> currentRoute == "admin_payouts"
+        "agent" -> currentRoute == "agent_history"
         else -> currentRoute == "wallet" || currentRoute == "leaf_coins"
     }
     val item4Selected = currentRoute in listOf("settings", "profile", "about", "terms", "privacy_policy", "faq")
-
-    val activeSlotIndex = when {
-        item1Selected -> 0
-        item2Selected -> 1
-        item3Selected -> 2
-        item4Selected -> 3
-        else -> -1
-    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .background(Color.Transparent)
     ) {
-        // Bottom Dock Surface
+        // Full-bleed Bottom Dock Surface extending behind navigation bar insets cleanly
         Surface(
             color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 10.dp,
-            shadowElevation = 16.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            tonalElevation = 8.dp,
+            shadowElevation = 18.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(68.dp)
                 .align(Alignment.BottomCenter)
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .height(66.dp)
                     .padding(horizontal = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1142,18 +1561,9 @@ fun EcoFloatingBottomBar(
                         isSelected = item1Selected,
                         onClick = {
                             when (role) {
-                                "agent" -> {
-                                    SessionManager.setAgentTab(0)
-                                    onNavigate("agent_dashboard")
-                                }
-                                "company" -> {
-                                    SessionManager.setCompanyTab(0)
-                                    onNavigate("company_dashboard")
-                                }
-                                "admin" -> {
-                                    SessionManager.setAdminTab(0)
-                                    onNavigate("admin_dashboard")
-                                }
+                                "agent" -> onNavigate("agent_dashboard")
+                                "company" -> onNavigate("company_dashboard")
+                                "admin" -> onNavigate("admin_dashboard")
                                 else -> onNavigate("user_home")
                             }
                         }
@@ -1165,7 +1575,7 @@ fun EcoFloatingBottomBar(
                     BottomNavIconItem(
                         label = when (role) {
                             "company" -> "Orders"
-                            "admin" -> "Gov"
+                            "admin" -> "Users"
                             "agent" -> "Pickups"
                             else -> "Bin"
                         },
@@ -1178,18 +1588,9 @@ fun EcoFloatingBottomBar(
                         isSelected = item2Selected,
                         onClick = {
                             when (role) {
-                                "agent" -> {
-                                    SessionManager.setAgentTab(1)
-                                    onNavigate("agent_dashboard")
-                                }
-                                "company" -> {
-                                    SessionManager.setCompanyTab(1)
-                                    onNavigate("company_dashboard")
-                                }
-                                "admin" -> {
-                                    SessionManager.setAdminTab(1)
-                                    onNavigate("admin_dashboard")
-                                }
+                                "agent" -> onNavigate("agent_pickups")
+                                "company" -> onNavigate("company_orders")
+                                "admin" -> onNavigate("admin_users")
                                 else -> onNavigate("virtual_bin")
                             }
                         }
@@ -1197,7 +1598,7 @@ fun EcoFloatingBottomBar(
                 }
 
                 // Spacer for the center elevated floating button
-                Spacer(modifier = Modifier.width(58.dp))
+                Spacer(modifier = Modifier.width(64.dp))
 
                 // Item 3: Wallet / Redeems / History / ESG
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -1217,18 +1618,9 @@ fun EcoFloatingBottomBar(
                         isSelected = item3Selected,
                         onClick = {
                             when (role) {
-                                "admin" -> {
-                                    SessionManager.setAdminTab(3)
-                                    onNavigate("admin_dashboard")
-                                }
-                                "company" -> {
-                                    SessionManager.setCompanyTab(2)
-                                    onNavigate("company_dashboard")
-                                }
-                                "agent" -> {
-                                    SessionManager.setAgentTab(2)
-                                    onNavigate("agent_dashboard")
-                                }
+                                "admin" -> onNavigate("admin_payouts")
+                                "company" -> onNavigate("company_esg")
+                                "agent" -> onNavigate("agent_history")
                                 else -> onNavigate("wallet")
                             }
                         }
@@ -1247,13 +1639,13 @@ fun EcoFloatingBottomBar(
             }
         }
 
-        // Center Elevated Floating Scanner Button (FAB) with organic breathing pulse
+        // Center Elevated Floating Scanner Button (FAB) with organic breathing halo
         val fabInfiniteTransition = rememberInfiniteTransition(label = "fab_pulse")
         val fabPulseScale by fabInfiniteTransition.animateFloat(
             initialValue = 1.0f,
-            targetValue = 1.06f,
+            targetValue = 1.05f,
             animationSpec = infiniteRepeatable(
-                animation = tween(1200, easing = FastOutSlowInEasing),
+                animation = tween(1400, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "fab_scale"
@@ -1262,34 +1654,25 @@ fun EcoFloatingBottomBar(
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset(y = (-14).dp)
+                .offset(y = (-16).dp)
                 .scale(fabPulseScale)
-                .size(62.dp)
+                .size(60.dp)
                 .clip(CircleShape)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xFF22C55E),
-                            Color(0xFF16A34A),
-                            Color(0xFF15803D)
+                            EcoEmerald400,
+                            EcoEmerald600,
+                            EcoEmerald700
                         )
                     )
                 )
-                .border(3.dp, MaterialTheme.colorScheme.background, CircleShape)
+                .border(3.5.dp, MaterialTheme.colorScheme.background, CircleShape)
                 .clickable {
                     when (role) {
-                        "admin" -> {
-                            SessionManager.setAdminTab(2)
-                            onNavigate("admin_dashboard")
-                        }
-                        "company" -> {
-                            SessionManager.setCompanyTab(0)
-                            onNavigate("company_dashboard")
-                        }
-                        "agent" -> {
-                            SessionManager.setAgentTab(1)
-                            onNavigate("agent_dashboard")
-                        }
+                        "admin" -> onNavigate("admin_vouchers")
+                        "company" -> onNavigate("company_dashboard")
+                        "agent" -> onNavigate("agent_pickups")
                         else -> onCenterScanClick()
                     }
                 },
@@ -1302,9 +1685,14 @@ fun EcoFloatingBottomBar(
                     "agent" -> Icons.Default.Balance
                     else -> Icons.Default.QrCodeScanner
                 },
-                contentDescription = "Action",
+                contentDescription = when (role) {
+                    "admin" -> "Open Voucher Studio"
+                    "company" -> "Browse Godown Feed"
+                    "agent" -> "Pickups & Scale"
+                    else -> "AI Waste Scan"
+                },
                 tint = Color.White,
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.size(26.dp)
             )
         }
     }
@@ -1373,7 +1761,7 @@ fun LiquidGlassCard(
     highlightColor: Color = EcoEmerald400,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val isDark = MaterialTheme.colorScheme.background == Slate950
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Surface(
         color = if (isDark) Slate900.copy(alpha = 0.80f) else Color.White,
         shape = RoundedCornerShape(cornerRadius),
@@ -1770,29 +2158,30 @@ fun ProofViewerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Slate900,
-        titleContentColor = Color.White,
-        textContentColor = Slate300,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
         title = {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "KYC Proof Document",
                         fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp
+                        fontSize = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = "${profile.fullName} (@${profile.username ?: profile.mobile})",
-                        color = Slate400,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.Close, null, tint = Color.White)
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurface)
                 }
             }
         },
@@ -1807,8 +2196,8 @@ fun ProofViewerDialog(
                         .fillMaxWidth()
                         .height(240.dp)
                         .clip(RoundedCornerShape(14.dp))
-                        .background(Color.Black)
-                        .border(1.5.dp, CardBorderBright, RoundedCornerShape(14.dp)),
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
                     AsyncImage(
@@ -1823,7 +2212,7 @@ fun ProofViewerDialog(
 
                 // Document Metadata Card
                 Surface(
-                    color = Slate800,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -1832,7 +2221,7 @@ fun ProofViewerDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Document Type:", fontSize = 11.sp, color = Slate400)
+                            Text("Document Type:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(profile.kycDocumentType?.uppercase() ?: "GOVERNMENT ID", fontSize = 11.sp, color = TechBlue, fontWeight = FontWeight.Bold)
                         }
                         Spacer(modifier = Modifier.height(4.dp))
@@ -1840,23 +2229,23 @@ fun ProofViewerDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Document Number:", fontSize = 11.sp, color = Slate400)
-                            Text(profile.kycDocumentNumber ?: "ID-9081-KRL-2026", fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("Document Number:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(profile.kycDocumentNumber ?: "ID-9081-KRL-2026", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Assigned Role:", fontSize = 11.sp, color = Slate400)
-                            Text(profile.role.uppercase(), fontSize = 11.sp, color = EcoEmerald400, fontWeight = FontWeight.Bold)
+                            Text("Assigned Role:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(profile.role.uppercase(), fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Current KYC Status:", fontSize = 11.sp, color = Slate400)
+                            Text("Current KYC Status:", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(profile.kycStatus.uppercase(), fontSize = 11.sp, color = LeafCoinGold, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -1865,7 +2254,7 @@ fun ProofViewerDialog(
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = "🔒 Privacy Protection: Upon approval, sensitive proof documents are purged from storage.",
-                    color = Slate400,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 10.sp,
                     lineHeight = 14.sp
                 )
@@ -1886,7 +2275,7 @@ fun ProofViewerDialog(
         dismissButton = {
             Button(
                 onClick = onReject,
-                colors = ButtonDefaults.buttonColors(containerColor = Slate800),
+                colors = ButtonDefaults.buttonColors(containerColor = CoralRed.copy(alpha = 0.14f)),
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
             ) {
@@ -2006,6 +2395,455 @@ fun AnimatedNoInternetBanner(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Notification Bell button with animated unread count badge.
+ */
+@Composable
+fun NotificationBellButton(
+    unreadCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    tint: Color = Color.White,
+    containerColor: Color = Color.White.copy(alpha = 0.20f)
+) {
+    BadgedBox(
+        modifier = modifier,
+        badge = {
+            if (unreadCount > 0) {
+                Badge(
+                    containerColor = CoralRed,
+                    contentColor = Color.White
+                ) {
+                    Text(
+                        text = if (unreadCount > 9) "9+" else "$unreadCount",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(containerColor)
+        ) {
+            Icon(
+                imageVector = if (unreadCount > 0) Icons.Default.NotificationsActive else Icons.Default.Notifications,
+                contentDescription = "Notifications",
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
 
+/**
+ * Global Animated In-App Popup Message Banner:
+ * Slides smoothly from top with spring bounce and auto-dismisses after 3.8s.
+ */
+@Composable
+fun AnimatedInAppPopupBanner(
+    popup: InAppPopupMessage?,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LaunchedEffect(popup?.id) {
+        if (popup != null) {
+            kotlinx.coroutines.delay(3800)
+            onDismiss()
+        }
+    }
 
+    AnimatedVisibility(
+        visible = popup != null,
+        enter = androidx.compose.animation.slideInVertically(
+            initialOffsetY = { -it },
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioMediumBouncy,
+                stiffness = Spring.StiffnessMediumLow
+            )
+        ) + androidx.compose.animation.fadeIn(tween(240)),
+        exit = androidx.compose.animation.slideOutVertically(
+            targetOffsetY = { -it },
+            animationSpec = tween(220, easing = FastOutSlowInEasing)
+        ) + androidx.compose.animation.fadeOut(tween(180)),
+        modifier = modifier
+    ) {
+        if (popup != null) {
+            val (accent, icon) = when (popup.type) {
+                PopupType.SUCCESS -> EcoEmerald500 to Icons.Default.CheckCircle
+                PopupType.INFO -> TechBlue to Icons.Default.NotificationsActive
+                PopupType.WARNING -> LeafCoinGold to Icons.Default.Warning
+                PopupType.ERROR -> CoralRed to Icons.Default.ErrorOutline
+            }
+            val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+            Surface(
+                color = if (isDark) Slate900 else Color.White,
+                shape = RoundedCornerShape(18.dp),
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, accent.copy(alpha = 0.6f)),
+                shadowElevation = 12.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .clickable { onDismiss() }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    accent.copy(alpha = 0.14f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.18f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = popup.title,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (popup.message.isNotBlank()) {
+                            Text(
+                                text = popup.message,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Dismiss",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Notifications Inbox Modal Dialog showing Admin App Alerts & Announcements.
+ */
+@Composable
+fun NotificationsInboxDialog(
+    notifications: List<AdminNotification>,
+    onMarkAllRead: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    LaunchedEffect(Unit) {
+        onMarkAllRead()
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BoxIcon(
+                        icon = Icons.Default.NotificationsActive,
+                        boxColor = EcoEmerald500.copy(alpha = 0.16f),
+                        iconColor = EcoEmerald500
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = "Notifications & Alerts",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp
+                        )
+                        Text(
+                            text = "${notifications.size} platform announcements",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp
+                        )
+                    }
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        },
+        text = {
+            if (notifications.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.NotificationsNone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "No new alerts right now",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp
+                    )
+                    Text(
+                        text = "Pickup updates, Coin rewards, and Admin broadcasts will appear here.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    notifications.forEach { alert ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(14.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = alert.title,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    StatusBadge(
+                                        text = alert.targetRole.uppercase(),
+                                        color = EcoEmerald500
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = alert.message,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp
+                                )
+                                if (!alert.createdAt.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = alert.createdAt.take(16).replace("T", " "),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Done", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+/**
+ * Animated Swipe-to-Accept Button with smooth drag tracking, progress fill,
+ * animated chevron pulse, and spring snap-back. Calls [onSwiped] when dragged >= 78%.
+ */
+@Composable
+fun AnimatedSwipeToAcceptButton(
+    text: String = "Swipe to Accept",
+    modifier: Modifier = Modifier,
+    thumbColor: Color = EcoEmerald600,
+    trackColor: Color = EcoEmerald600.copy(alpha = 0.14f),
+    enabled: Boolean = true,
+    onSwiped: () -> Unit
+) {
+    val density = LocalDensity.current
+    var trackWidthPx by remember { mutableFloatStateOf(0f) }
+    val thumbSizeDp = 46.dp
+    val horizontalPadDp = 5.dp
+    val thumbSizePx = with(density) { thumbSizeDp.toPx() }
+    val horizontalPadPx = with(density) { horizontalPadDp.toPx() }
+    val maxOffsetPx = (trackWidthPx - thumbSizePx - horizontalPadPx * 2f).coerceAtLeast(1f)
+
+    var targetOffsetPx by remember { mutableFloatStateOf(0f) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    val animatedOffsetPx by animateFloatAsState(
+        targetValue = targetOffsetPx,
+        animationSpec = if (isDragging) snap() else spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMedium),
+        label = "swipe_thumb_offset"
+    )
+
+    val infiniteTransition = rememberInfiniteTransition(label = "swipe_chevron_pulse")
+    val chevronAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "chevron_alpha"
+    )
+    val chevronShift by infiniteTransition.animateFloat(
+        initialValue = -3f,
+        targetValue = 4f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "chevron_shift"
+    )
+
+    val progress = (animatedOffsetPx / maxOffsetPx).coerceIn(0f, 1f)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(trackColor)
+            .border(1.5.dp, thumbColor.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+            .onSizeChanged { trackWidthPx = it.width.toFloat() },
+        contentAlignment = Alignment.CenterStart
+    ) {
+        // Dynamic fill bar following the thumb
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .fillMaxWidth((progress * 0.85f + 0.12f).coerceIn(0f, 1f))
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            thumbColor.copy(alpha = 0.25f),
+                            thumbColor.copy(alpha = 0.12f + progress * 0.35f)
+                        )
+                    )
+                )
+        )
+
+        // Centered Label + Animated Chevron Prompt
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = thumbSizeDp + 10.dp, end = 16.dp)
+                .graphicsLayer { alpha = (1f - progress * 1.15f).coerceIn(0f, 1f) },
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = text,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Icon(
+                imageVector = Icons.Default.DoubleArrow,
+                contentDescription = null,
+                tint = thumbColor.copy(alpha = chevronAlpha),
+                modifier = Modifier
+                    .size(18.dp)
+                    .graphicsLayer { translationX = chevronShift }
+            )
+        }
+
+        // Draggable Thumb Handle
+        Box(
+            modifier = Modifier
+                .padding(start = horizontalPadDp)
+                .offset { IntOffset(animatedOffsetPx.roundToInt(), 0) }
+                .size(thumbSizeDp)
+                .clip(CircleShape)
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(thumbColor, EcoEmerald700)
+                    )
+                )
+                .draggable(
+                    orientation = Orientation.Horizontal,
+                    enabled = enabled,
+                    state = rememberDraggableState { delta ->
+                        isDragging = true
+                        targetOffsetPx = (targetOffsetPx + delta).coerceIn(0f, maxOffsetPx)
+                    },
+                    onDragStarted = { isDragging = true },
+                    onDragStopped = {
+                        isDragging = false
+                        if (targetOffsetPx >= maxOffsetPx * 0.76f) {
+                            targetOffsetPx = 0f
+                            onSwiped()
+                        } else {
+                            targetOffsetPx = 0f
+                        }
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = if (progress > 0.72f) Icons.Default.Check else Icons.Default.ChevronRight,
+                contentDescription = text,
+                tint = Color.White,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
 
