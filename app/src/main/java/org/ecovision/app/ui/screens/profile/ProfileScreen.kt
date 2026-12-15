@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -77,6 +78,13 @@ fun ProfileScreen(
     var isSavingAddress by remember { mutableStateOf(false) }
     var showDistrictPicker by remember { mutableStateOf(false) }
 
+    LaunchedEffect(profile?.id) {
+        idDocNumber = profile?.kycDocumentNumber ?: ""
+        userAddress = profile?.defaultAddress ?: ""
+        userDistrict = profile?.district ?: "Malappuram"
+        userPincode = profile?.pincode ?: "676505"
+    }
+
     val keralaDistricts = listOf(
         "Malappuram (Active Zone)", "Thiruvananthapuram", "Kollam", "Pathanamthitta",
         "Alappuzha", "Kottayam", "Idukki", "Ernakulam", "Thrissur", "Palakkad",
@@ -100,38 +108,20 @@ fun ProfileScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Column {
-                    Text(
-                        text = "Profile & Account Center",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Complete account management & security",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Slate400,
-                        fontSize = 11.sp
-                    )
-                }
-            }
+            EcoTopAppBar(
+                title = "Profile & Account",
+                subtitle = "Complete account management & security",
+                onBack = onBack
+            )
         }
     ) { paddingValues ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
+                .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 12.dp),
@@ -140,7 +130,7 @@ fun ProfileScreen(
             // Notification Messages
             AnimatedVisibility(visible = statusMessage != null) {
                 if (statusMessage != null) {
-                    StatusBadge(text = statusMessage!!, color = EcoEmerald400)
+                    StatusBadge(text = statusMessage!!, color = EcoEmerald600)
                 }
             }
             AnimatedVisibility(visible = errorMessage != null) {
@@ -177,26 +167,26 @@ fun ProfileScreen(
                         Text(
                             text = profile?.fullName ?: "Eco Hero",
                             style = MaterialTheme.typography.titleLarge,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${profile?.mobile} · @${profile?.username ?: "user"}",
+                            text = "${profile?.mobile ?: ""} · @${profile?.username ?: "user"}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Slate400
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             StatusBadge(
                                 text = if (profile?.kycStatus == "verified") "KYC VERIFIED" else "KYC ${profile?.kycStatus?.uppercase() ?: "PENDING"}",
-                                color = if (profile?.kycStatus == "verified") EcoEmerald400 else LeafCoinGold
+                                color = if (profile?.kycStatus == "verified") EcoEmerald600 else LeafCoinGold
                             )
                         }
                     }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(color = CardBorderBright)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Row(
@@ -204,15 +194,15 @@ fun ProfileScreen(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column {
-                        Text(text = "Registered Area", color = Slate400, fontSize = 11.sp)
-                        Text(text = "${profile?.district ?: "Malappuram"}, Kerala", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(text = "Registered Area", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
+                        Text(text = "${profile?.district ?: "Malappuram"}, Kerala", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text(text = "Account Status", color = Slate400, fontSize = 11.sp)
+                        Text(text = "Account Status", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
                         val isDeactivated = profile?.accountStatus == "deactivated"
                         Text(
                             text = if (isDeactivated) "Scheduled for Purge" else "Active & Secured",
-                            color = if (isDeactivated) CoralRed else EcoEmerald400,
+                            color = if (isDeactivated) CoralRed else MaterialTheme.colorScheme.primary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -243,7 +233,7 @@ fun ProfileScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Worth ₹${String.format("%.2f", (profile?.leafCoins ?: 0) / 10.0)} UPI Cash (10 Coins = ₹1)",
+                                    text = "Worth ₹${String.format(java.util.Locale.US, "%.2f", (profile?.leafCoins ?: 0) / 10.0)} UPI Cash (10 Coins = ₹1)",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 11.sp
@@ -422,6 +412,11 @@ fun ProfileScreen(
                                 .clickable {
                                     SessionManager.setThemeMode(mode)
                                     statusMessage = "Switched to $label mode"
+                                    SessionManager.showPopup(
+                                        title = "Theme Updated",
+                                        message = "Switched display to $label.",
+                                        type = PopupType.INFO
+                                    )
                                 }
                         ) {
                             Row(
@@ -488,19 +483,19 @@ fun ProfileScreen(
                         Text(
                             text = "Identity Document Verification",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "Aadhaar / Voter ID / Govt Document",
                             style = MaterialTheme.typography.bodySmall,
-                            color = Slate400
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     StatusBadge(
                         text = profile?.kycStatus?.uppercase() ?: "PENDING",
                         color = when (profile?.kycStatus) {
-                            "verified" -> EcoEmerald400
+                            "verified" -> EcoEmerald600
                             "rejected" -> CoralRed
                             else -> LeafCoinGold
                         }
@@ -511,7 +506,7 @@ fun ProfileScreen(
                 if (profile?.kycStatus == "rejected") {
                     Spacer(modifier = Modifier.height(12.dp))
                     Surface(
-                        color = CoralRed.copy(alpha = 0.15f),
+                        color = CoralRed.copy(alpha = 0.12f),
                         shape = RoundedCornerShape(10.dp),
                         border = androidx.compose.foundation.BorderStroke(1.dp, CoralRed.copy(alpha = 0.4f)),
                         modifier = Modifier.fillMaxWidth()
@@ -530,13 +525,13 @@ fun ProfileScreen(
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = "Reason: ${profile?.kycRejectionReason ?: "Low image quality. Please upload a clear photo of your official ID document."}",
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 fontSize = 11.sp
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = "Attempts: ${profile?.kycAttemptCount ?: 1} of 5 daily attempts used",
-                                color = Slate400,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 11.sp
                             )
                         }
@@ -546,7 +541,7 @@ fun ProfileScreen(
                 // Privacy & Auto-delete Compliance notice
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(
-                    color = Slate800.copy(alpha = 0.5f),
+                    color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -554,11 +549,11 @@ fun ProfileScreen(
                         modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.AutoDelete, contentDescription = null, tint = EcoEmerald400, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.AutoDelete, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = "Auto-Delete Guarantee: ID proofs are strictly used for one-time verification and automatically deleted from our secure vault upon Admin review.",
-                            color = Slate300,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 10.sp,
                             lineHeight = 14.sp
                         )
@@ -576,10 +571,8 @@ fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = EcoEmerald400,
-                            unfocusedBorderColor = CardBorderBright,
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
                         )
                     )
 
@@ -594,9 +587,9 @@ fun ProfileScreen(
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Icon(Icons.Default.UploadFile, null, tint = EcoEmerald400, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.UploadFile, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = if (kycProofUri != null) "Selected ✓" else "Upload Proof", color = Color.White, fontSize = 12.sp)
+                            Text(text = if (kycProofUri != null) "Selected ✓" else "Upload Proof", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                         }
 
                         EcoButton(
@@ -620,6 +613,13 @@ fun ProfileScreen(
                                         SupabaseClient.updateProfile(updated)
                                         SessionManager.updateCurrentProfile(updated)
                                         statusMessage = "KYC documents submitted for Admin verification! Proof will be auto-deleted once approved."
+                                        SessionManager.notifyEvent(
+                                            context = context,
+                                            title = "KYC Submitted!",
+                                            message = "Your ID proof has been sent for Admin verification.",
+                                            type = PopupType.SUCCESS,
+                                            pushNotification = true
+                                        )
                                         popupNotice = "KYC Submitted!" to "Your ID number and proof image have been uploaded and submitted for verification."
                                     }
                                     isSubmittingKyc = false
@@ -639,13 +639,13 @@ fun ProfileScreen(
                     Text(
                         text = "Current Vehicle: ${agentDetails?.vehicleNumber ?: "KL-07-AB-1234"} (Green Van)",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
                         text = "Request a vehicle update by submitting new plate details and vehicle photo.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Slate400,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
 
@@ -658,10 +658,8 @@ fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = EcoEmerald400,
-                            unfocusedBorderColor = CardBorderBright,
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
                         )
                     )
 
@@ -678,7 +676,7 @@ fun ProfileScreen(
                         ) {
                             Icon(Icons.Default.DirectionsCar, null, tint = LeafCoinGold, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = if (newVehiclePhotoUri != null) "Photo Ready ✓" else "Vehicle Photo", color = Color.White, fontSize = 12.sp)
+                            Text(text = if (newVehiclePhotoUri != null) "Photo Ready ✓" else "Vehicle Photo", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
                         }
 
                         EcoButton(
@@ -696,7 +694,15 @@ fun ProfileScreen(
                                         vehiclePhotoUrl = newVehiclePhotoUri ?: "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?w=400"
                                     )
                                     SupabaseClient.submitVehicleChangeRequest(req)
-                                    statusMessage = "Vehicle update submitted to Admin! Photo will be auto-deleted upon approval."
+                                    val msg = "Vehicle update submitted to Admin! Photo will be auto-deleted upon approval."
+                                    statusMessage = msg
+                                    SessionManager.notifyEvent(
+                                        context = context,
+                                        title = "Vehicle Update Submitted",
+                                        message = "New plate ${req.newVehicleNumber} is awaiting Admin approval.",
+                                        type = PopupType.SUCCESS,
+                                        pushNotification = true
+                                    )
                                     newVehicleNumberInput = ""
                                     newVehiclePhotoUri = null
                                     isSubmittingVehicleChange = false
@@ -715,13 +721,13 @@ fun ProfileScreen(
                 Text(
                     text = "Collection Address & Kerala District",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = "Malappuram is the active pilot district with instant doorstep collection.",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Slate400,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp
                 )
 
@@ -733,10 +739,23 @@ fun ProfileScreen(
                     label = { Text("Default Pickup Address") },
                     modifier = Modifier.fillMaxWidth(),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = EcoEmerald400,
-                        unfocusedBorderColor = CardBorderBright,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                    )
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = userPincode,
+                    onValueChange = { userPincode = it.filter { ch -> ch.isDigit() }.take(6) },
+                    label = { Text("Service Pincode (6 Digits)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline
                     )
                 )
 
@@ -752,18 +771,23 @@ fun ProfileScreen(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text(text = "District: $userDistrict", color = Color.White, fontSize = 12.sp)
+                            Text(text = "District: $userDistrict", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
                         }
 
                         DropdownMenu(
                             expanded = showDistrictPicker,
                             onDismissRequest = { showDistrictPicker = false },
-                            modifier = Modifier.background(Slate800)
+                            modifier = Modifier.background(MaterialTheme.colorScheme.surface)
                         ) {
                             keralaDistricts.forEach { distName ->
                                 val cleanDist = distName.split(" ").first()
                                 DropdownMenuItem(
-                                    text = { Text(distName, color = if (cleanDist == "Malappuram") EcoEmerald400 else Color.White) },
+                                    text = {
+                                        Text(
+                                            distName,
+                                            color = if (cleanDist == "Malappuram") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
                                     onClick = {
                                         userDistrict = cleanDist
                                         showDistrictPicker = false
@@ -788,13 +812,35 @@ fun ProfileScreen(
                                     )
                                     SupabaseClient.updateProfile(updated)
                                     SessionManager.updateCurrentProfile(updated)
-                                    statusMessage = "Address & District preferences saved!"
+                                    val msg = "Address & District preferences saved!"
+                                    statusMessage = msg
+                                    SessionManager.showPopup("Preferences Saved", "$userDistrict ($userPincode)", PopupType.SUCCESS)
                                 }
                                 isSavingAddress = false
                             }
                         }
                     )
                 }
+            }
+
+            Button(
+                onClick = {
+                    scope.launch {
+                        SessionManager.logout()
+                        SessionManager.showPopup("Signed Out", "You have safely signed out of EcoVision.", PopupType.INFO)
+                        onLogout()
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = CoralRed.copy(alpha = 0.14f)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, CoralRed.copy(alpha = 0.5f)),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign Out", tint = CoralRed, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Sign Out", color = CoralRed, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
 
             Spacer(modifier = Modifier.height(24.dp))

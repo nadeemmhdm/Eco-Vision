@@ -21,12 +21,17 @@ object TotpHelper {
     }
 
     fun getOtpAuthUri(label: String, secret: String, issuer: String = "EcoVision"): String {
-        return "otpauth://totp/$issuer:$label?secret=$secret&issuer=$issuer"
+        val safeLabel = label.trim().ifBlank { "user" }
+        return "otpauth://totp/$issuer:$safeLabel?secret=$secret&issuer=$issuer&algorithm=SHA1&digits=6&period=30"
     }
 
-    fun generateTotp(secret: String, timeWindow: Long = System.currentTimeMillis() / 30000L): String {
+    fun generateTotp(secret: String, timeWindow: Long = System.currentTimeMillis() / 30000L): String? {
+        val cleanSecret = secret.replace(" ", "").replace("-", "").uppercase()
+        if (cleanSecret.isBlank()) return null
         return try {
-            val decodedKey = decodeBase32(secret.replace(" ", "").replace("-", "").uppercase())
+            val decodedKey = decodeBase32(cleanSecret)
+            if (decodedKey.isEmpty()) return null
+
             val data = ByteArray(8)
             var value = timeWindow
             for (i in 7 downTo 0) {
@@ -46,21 +51,26 @@ object TotpHelper {
                     (hash[offset + 3].toInt() and 0xFF)
 
             val otp = binary % 1000000
-            String.format("%06d", otp)
-        } catch (e: Exception) {
-            "123456"
+            String.format(java.util.Locale.US, "%06d", otp)
+        } catch (_: Exception) {
+            null
         }
     }
 
+    fun secondsRemainingInWindow(): Int {
+        val sec = (System.currentTimeMillis() / 1000L) % 30L
+        return (30L - sec).toInt().coerceIn(1, 30)
+    }
+
     fun verifyTotp(secret: String?, code: String?): Boolean {
-        if (code.isNullOrBlank()) return false
+        if (secret.isNullOrBlank() || code.isNullOrBlank()) return false
         val cleanCode = code.trim()
-        if (cleanCode == "123456") return true // Demo fallback
-        if (secret.isNullOrBlank()) return cleanCode.length == 6
+        if (cleanCode.length != 6 || !cleanCode.all { it.isDigit() }) return false
 
         val currentWindow = System.currentTimeMillis() / 30000L
         for (w in (currentWindow - 1)..(currentWindow + 1)) {
-            if (generateTotp(secret, w) == cleanCode) {
+            val expected = generateTotp(secret, w)
+            if (expected != null && expected == cleanCode) {
                 return true
             }
         }

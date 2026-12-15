@@ -2,7 +2,7 @@ package org.ecovision.app.data
 
 import android.util.Base64
 import io.ktor.client.HttpClient
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.request.header
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
@@ -15,7 +15,7 @@ import org.ecovision.app.BuildConfig
 
 object AiVisionEngine {
 
-    private val httpClient by lazy { HttpClient(CIO) }
+    private val httpClient by lazy { HttpClient(OkHttp) }
     private val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
 
     private const val DEFAULT_GATEWAY_URL = "https://ai-gateway-platform.mhdysn313.workers.dev/v1/chat/completions"
@@ -180,14 +180,16 @@ object AiVisionEngine {
                 val base64Img = Base64.encodeToString(imageBytes, Base64.NO_WRAP)
                 val promptText = """
                     You are EcoVision AI, an expert computer vision model for smart waste segregation and circular economy recycling.
-                    Analyze this scrap or waste image and return a STRICT JSON object without markdown fences or code blocks:
+                    Analyze this scrap or waste image carefully. Evaluate visual clarity, lighting, object shape, and material cues to compute an honest accuracy percentage ("confidence" from 0 to 100) and a concise 1-sentence justification ("confidenceReason").
+                    Return a STRICT JSON object without markdown fences or code blocks:
                     {
                       "categoryId": "pet_plastic" or "glass" or "cardboard" or "aluminum" or "e_waste" or "non_recyclable",
                       "wasteName": "Specific Name (e.g. Plastic Water Bottle, Glass Milk Bottle, Cardboard Box)",
                       "wasteType": "Plastic / Glass / Paper / Metal / Electronic / Composite",
                       "material": "Specific Material (e.g. PET Plastic, Soda-Lime Glass, Corrugated Cardboard)",
                       "categoryName": "PET Plastic Bottle",
-                      "confidence": 97.5,
+                      "confidence": 94.5,
+                      "confidenceReason": "Clear transparent bottle silhouette, label edges, and PET neck structure detected.",
                       "isRecyclable": true,
                       "estimatedWeightKg": 0.8,
                       "estimatedBasePrice": 16.50,
@@ -248,7 +250,14 @@ object AiVisionEngine {
                     val wName = itemObj["wasteName"]?.jsonPrimitive?.content ?: catName
                     val wType = itemObj["wasteType"]?.jsonPrimitive?.content ?: "Plastic"
                     val mat = itemObj["material"]?.jsonPrimitive?.content ?: "PET Plastic"
-                    val conf = itemObj["confidence"]?.jsonPrimitive?.doubleOrNull ?: 97.0
+                    val rawConf = itemObj["confidence"]?.jsonPrimitive?.doubleOrNull ?: 92.0
+                    val normalizedConf = (if (rawConf in 0.0..1.0) rawConf * 100.0 else rawConf).coerceIn(10.0, 99.5)
+                    val confReason = itemObj["confidenceReason"]?.jsonPrimitive?.content?.takeIf { it.isNotBlank() }
+                        ?: when {
+                            normalizedConf >= 85.0 -> "High visual clarity with distinct shape and material surface features."
+                            normalizedConf >= 65.0 -> "Moderate match; partial occlusion or mixed surface texture detected."
+                            else -> "Low visual certainty; try scanning closer in brighter lighting."
+                        }
                     val isRec = itemObj["isRecyclable"]?.jsonPrimitive?.booleanOrNull ?: true
                     val weight = itemObj["estimatedWeightKg"]?.jsonPrimitive?.doubleOrNull ?: 1.0
                     val price = itemObj["estimatedBasePrice"]?.jsonPrimitive?.doubleOrNull ?: 16.50
@@ -261,7 +270,8 @@ object AiVisionEngine {
                         wasteName = wName,
                         wasteType = wType,
                         material = mat,
-                        confidence = conf,
+                        confidence = normalizedConf,
+                        confidenceReason = confReason,
                         isRecyclable = isRec,
                         estimatedBasePrice = price,
                         estimatedWeightKg = weight,
@@ -284,7 +294,8 @@ object AiVisionEngine {
             wasteName = "Plastic Beverage Bottle",
             wasteType = "Plastic",
             material = "PET (Polyethylene Terephthalate)",
-            confidence = 98.4,
+            confidence = 94.0,
+            confidenceReason = "Strong PET polymer profile match; offline fallback inference used.",
             isRecyclable = true,
             estimatedBasePrice = 16.50,
             estimatedWeightKg = 1.2,

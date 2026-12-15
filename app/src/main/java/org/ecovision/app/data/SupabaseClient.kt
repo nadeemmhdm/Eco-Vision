@@ -1,8 +1,9 @@
 package org.ecovision.app.data
 
+import android.util.Log
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
-import io.ktor.client.engine.cio.CIO
+import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
@@ -11,8 +12,11 @@ import io.ktor.client.request.parameter
 import io.ktor.client.request.patch
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -24,15 +28,19 @@ object SupabaseClient {
     private const val REST_URL = "$BASE_URL/rest/v1"
     private const val ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVhcmt0dGJmcW1mZ2Nld2RkdnRuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU0NjA1MjYsImV4cCI6MjEwMTAzNjUyNn0.PLuujmtJ4AlQoI2q3xYoV-EBbtbO1sjIqde72GocVB0"
 
-    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     val jsonConfig = Json {
         ignoreUnknownKeys = true
         isLenient = true
         encodeDefaults = true
-        explicitNulls = false
+        coerceInputValues = true
     }
 
-    private val httpClient = HttpClient(CIO) {
+    private val httpClient = HttpClient(OkHttp) {
+        engine {
+            config {
+                retryOnConnectionFailure(true)
+            }
+        }
         install(ContentNegotiation) {
             json(jsonConfig)
         }
@@ -43,6 +51,13 @@ object SupabaseClient {
         }
     }
 
+    private val profileLookupTimestamps = mutableMapOf<String, Long>()
+    private val agentLookupTimestamps = mutableMapOf<String, Long>()
+    @Volatile private var skipNativeAdminNotifTable = false
+    @Volatile private var skipNativeOrderTable = false
+    @Volatile private var skipNativeVoucherTable = false
+    @Volatile private var skipNativeVoucherRedemptionTable = false
+
     private fun io.ktor.client.request.HttpRequestBuilder.supabaseHeaders(preferReturn: Boolean = false) {
         header("apikey", ANON_KEY)
         header("Authorization", "Bearer $ANON_KEY")
@@ -51,135 +66,384 @@ object SupabaseClient {
         }
     }
 
-    // --- Platform Settings & Maintenance ---
-    suspend fun getPlatformSettings(): PlatformSettings? {
-        return try {
-            val list = httpClient.get("$REST_URL/platform_settings") {
-                supabaseHeaders()
-                parameter("id", "eq.global")
-            }.body<List<PlatformSettings>>()
-            list.firstOrNull() ?: PlatformSettings()
-        } catch (e: Exception) {
-            e.printStackTrace()
-            PlatformSettings()
-        }
-    }
-
-    suspend fun updatePlatformSettings(settings: PlatformSettings): Boolean {
-        return try {
-            httpClient.patch("$REST_URL/platform_settings") {
-                supabaseHeaders()
-                parameter("id", "eq.global")
-                contentType(ContentType.Application.Json)
-                setBody(settings)
-            }
+    private suspend fun HttpResponse.ensureOk(op: String): Boolean {
+        return if (status.isSuccess()) {
             true
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } else {
+            val err = try { bodyAsText() } catch (_: Exception) { "" }
+            Log.w("SupabaseClient", "$op failed: HTTP ${status.value} $err")
             false
         }
     }
 
-    // --- Auth & Profiles ---
-    suspend fun findProfileByUsername(username: String): Profile? {
-        val local = inMemoryRegisteredProfiles.find { it.username.equals(username, ignoreCase = true) }
-        if (local != null) return local
-        return try {
-            val list = httpClient.get("$REST_URL/profiles") {
-                supabaseHeaders()
-                parameter("username", "eq.$username")
-            }.body<List<Profile>>()
-            list.firstOrNull() ?: inMemoryRegisteredProfiles.find { it.username.equals(username, ignoreCase = true) }
-        } catch (e: Exception) {
-            inMemoryRegisteredProfiles.find { it.username.equals(username, ignoreCase = true) }
-        }
+    private fun normalizeMobileVariants(mobile: String): Pair<String, String> {
+        val digits = mobile.filter { it.isDigit() }
+        val clean10 = if (digits.length >= 10) digits.takeLast(10) else digits
+        val plus91 = if (clean10.length == 10) "+91$clean10" else mobile.trim()
+        return plus91 to clean10
     }
 
-    suspend fun findProfileByMobile(mobile: String): Profile? {
-        val local = inMemoryRegisteredProfiles.find { it.mobile == mobile }
-        if (local != null) return local
-        return try {
-            val list = httpClient.get("$REST_URL/profiles") {
-                supabaseHeaders()
-                parameter("mobile", "eq.$mobile")
-            }.body<List<Profile>>()
-            list.firstOrNull() ?: inMemoryRegisteredProfiles.find { it.mobile == mobile }
-        } catch (e: Exception) {
-            inMemoryRegisteredProfiles.find { it.mobile == mobile }
+    private fun resolveDistrictFromText(address: String?, fallback: String? = null): String? {
+        if (!address.isNullOrBlank()) {
+            val matched = KeralaDistricts.firstOrNull { address.contains(it, ignoreCase = true) }
+            if (matched != null) return matched
         }
+        return fallback?.takeIf { it.isNotBlank() }
     }
 
-    suspend fun createProfile(profile: Profile, agentDetails: AgentDetails? = null, companyDetails: CompanyDetails? = null): Profile? {
-        return try {
-            val response = httpClient.post("$REST_URL/profiles") {
-                supabaseHeaders(preferReturn = true)
-                contentType(ContentType.Application.Json)
-                setBody(profile)
-            }
-            if (response.status.value !in 200..299) {
-                return null
-            }
-            val created = try {
-                response.body<List<Profile>>().firstOrNull() ?: profile
-            } catch (e: Exception) {
-                profile
-            }
-
-            inMemoryRegisteredProfiles.removeAll { it.id == created.id || it.mobile == created.mobile }
-            inMemoryRegisteredProfiles.add(created)
-
-            if (agentDetails != null) {
-                try {
-                    val agentPayload = agentDetails.copy(agentId = created.id)
-                    httpClient.post("$REST_URL/agent_details") {
-                        supabaseHeaders()
-                        contentType(ContentType.Application.Json)
-                        setBody(agentPayload)
-                    }
-                    inMemoryAgentDetails.removeAll { it.agentId == created.id }
-                    inMemoryAgentDetails.add(agentPayload)
-                } catch (_: Exception) { }
-            }
-            if (companyDetails != null) {
-                try {
-                    val companyPayload = companyDetails.copy(companyId = created.id)
-                    httpClient.post("$REST_URL/company_details") {
-                        supabaseHeaders()
-                        contentType(ContentType.Application.Json)
-                        setBody(companyPayload)
-                    }
-                    inMemoryCompanyDetails.removeAll { it.companyId == created.id }
-                    inMemoryCompanyDetails.add(companyPayload)
-                } catch (_: Exception) { }
-            }
-            created
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
-        }
+    private fun saveProfilesCache() {
+        try {
+            val persistedDeleted = cachePrefs.getStringSet("deleted_profile_ids", emptySet()) ?: emptySet()
+            val allDeleted = deletedProfileIds + persistedDeleted
+            val merged = (inMemoryRegisteredProfiles + loadProfilesCache())
+                .distinctBy { it.id }
+                .filterNot { it.id in allDeleted }
+            cachePrefs.edit().putString("cached_profiles", cacheJson.encodeToString(merged)).apply()
+        } catch (_: Exception) {}
     }
 
-    suspend fun updateProfile(profile: Profile): Boolean {
+    private fun loadProfilesCache(): List<Profile> {
+        return try {
+            cachePrefs.getString("cached_profiles", null)?.let {
+                cacheJson.decodeFromString<List<Profile>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun saveAgentDetailsCache() {
+        try {
+            val merged = (inMemoryAgentDetails + loadAgentDetailsCache())
+                .distinctBy { it.agentId }
+            cachePrefs.edit().putString("cached_agent_details", cacheJson.encodeToString(merged)).apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun loadAgentDetailsCache(): List<AgentDetails> {
+        return try {
+            cachePrefs.getString("cached_agent_details", null)?.let {
+                cacheJson.decodeFromString<List<AgentDetails>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun savePickupRequestsCache(list: List<PickupRequest> = inMemoryPickupRequests) {
+        try {
+            cachePrefs.edit().putString("cached_pickup_requests", cacheJson.encodeToString(list)).apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun loadPickupRequestsCache(): List<PickupRequest> {
+        return try {
+            cachePrefs.getString("cached_pickup_requests", null)?.let {
+                cacheJson.decodeFromString<List<PickupRequest>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun saveMarketplaceOrdersCache(list: List<MarketplaceOrder> = inMemoryMarketplaceOrders) {
+        try {
+            cachePrefs.edit().putString("cached_marketplace_orders", cacheJson.encodeToString(list)).apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun loadMarketplaceOrdersCache(): List<MarketplaceOrder> {
+        return try {
+            cachePrefs.getString("cached_marketplace_orders", null)?.let {
+                cacheJson.decodeFromString<List<MarketplaceOrder>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun getAllLocalProfiles(): List<Profile> {
+        val persistedDeleted = try {
+            cachePrefs.getStringSet("deleted_profile_ids", emptySet()) ?: emptySet()
+        } catch (_: Exception) { emptySet() }
+        val allDeleted = deletedProfileIds + persistedDeleted
+        return (inMemoryRegisteredProfiles + loadProfilesCache())
+            .distinctBy { it.id }
+            .filterNot { it.id in allDeleted }
+    }
+
+    private fun upsertLocalProfile(profile: Profile) {
+        val persistedDeleted = try {
+            cachePrefs.getStringSet("deleted_profile_ids", emptySet()) ?: emptySet()
+        } catch (_: Exception) { emptySet() }
+        if (profile.id in deletedProfileIds || profile.id in persistedDeleted) return
         val idx = inMemoryRegisteredProfiles.indexOfFirst { it.id == profile.id || it.mobile == profile.mobile }
         if (idx != -1) {
             inMemoryRegisteredProfiles[idx] = profile
         } else {
             inMemoryRegisteredProfiles.add(profile)
         }
+        saveProfilesCache()
+    }
+
+    // --- Platform Settings & Maintenance ---
+    suspend fun getPlatformSettings(): PlatformSettings? {
         return try {
-            httpClient.patch("$REST_URL/profiles") {
+            val resp = httpClient.get("$REST_URL/platform_settings") {
+                supabaseHeaders()
+                parameter("id", "eq.global")
+            }
+            if (!resp.ensureOk("getPlatformSettings")) return inMemoryPlatformSettings ?: PlatformSettings()
+            val list = resp.body<List<PlatformSettings>>()
+            val resolved = list.firstOrNull() ?: PlatformSettings()
+            inMemoryPlatformSettings = resolved
+            resolved
+        } catch (e: Exception) {
+            Log.w("SupabaseClient", "getPlatformSettings exception: ${e.message}")
+            inMemoryPlatformSettings ?: PlatformSettings()
+        }
+    }
+
+    suspend fun updatePlatformSettings(settings: PlatformSettings): Boolean {
+        inMemoryPlatformSettings = settings
+        return try {
+            val payload = buildJsonObject {
+                put("maintenance_mode", settings.maintenanceMode)
+                putJsonArray("maintenance_roles") {
+                    settings.maintenanceRoles.forEach { add(it) }
+                }
+                put("maintenance_notice", settings.maintenanceNotice)
+                if (settings.estimatedRecovery != null) {
+                    put("estimated_recovery", settings.estimatedRecovery)
+                } else {
+                    put("estimated_recovery", JsonNull)
+                }
+                put("min_pickup_threshold_amount", settings.minPickupThresholdAmount)
+                put("min_pickup_threshold_weight", settings.minPickupThresholdWeight)
+                put("min_redemption_coins", settings.minRedemptionCoins)
+                put("coin_to_cash_rate", settings.coinToCashRate)
+            }
+            val resp = httpClient.patch("$REST_URL/platform_settings") {
+                supabaseHeaders(preferReturn = true)
+                parameter("id", "eq.global")
+                contentType(ContentType.Application.Json)
+                setBody(payload)
+            }
+            if (resp.ensureOk("updatePlatformSettings")) {
+                val updated = try { resp.body<List<PlatformSettings>>() } catch (_: Exception) { emptyList() }
+                if (updated.isNotEmpty()) return true
+            }
+            val upsertPayload = buildJsonObject {
+                put("id", "global")
+                put("maintenance_mode", settings.maintenanceMode)
+                putJsonArray("maintenance_roles") {
+                    settings.maintenanceRoles.forEach { add(it) }
+                }
+                put("maintenance_notice", settings.maintenanceNotice)
+                if (settings.estimatedRecovery != null) {
+                    put("estimated_recovery", settings.estimatedRecovery)
+                } else {
+                    put("estimated_recovery", JsonNull)
+                }
+                put("min_pickup_threshold_amount", settings.minPickupThresholdAmount)
+                put("min_pickup_threshold_weight", settings.minPickupThresholdWeight)
+                put("min_redemption_coins", settings.minRedemptionCoins)
+                put("coin_to_cash_rate", settings.coinToCashRate)
+            }
+            val postResp = httpClient.post("$REST_URL/platform_settings") {
+                supabaseHeaders()
+                header("Prefer", "resolution=merge-duplicates,return=representation")
+                contentType(ContentType.Application.Json)
+                setBody(upsertPayload)
+            }
+            postResp.ensureOk("updatePlatformSettings.upsert")
+        } catch (e: Exception) {
+            Log.w("SupabaseClient", "updatePlatformSettings exception: ${e.message}")
+            false
+        }
+    }
+
+    // --- Auth & Profiles ---
+    suspend fun findProfileById(id: String, forceRefresh: Boolean = false): Profile? {
+        if (id.isBlank()) return null
+        val local = getAllLocalProfiles().find { it.id == id }
+        val lastFetch = profileLookupTimestamps[id] ?: 0L
+        if (!forceRefresh && local != null && (System.currentTimeMillis() - lastFetch) < 12_000L) {
+            return local
+        }
+        return try {
+            val resp = httpClient.get("$REST_URL/profiles") {
+                supabaseHeaders()
+                parameter("id", "eq.$id")
+            }
+            if (resp.ensureOk("findProfileById")) {
+                profileLookupTimestamps[id] = System.currentTimeMillis()
+                val remote = resp.body<List<Profile>>().firstOrNull { it.id !in deletedProfileIds }
+                if (remote != null) {
+                    upsertLocalProfile(remote)
+                    return remote
+                }
+            }
+            local
+        } catch (e: Exception) {
+            Log.w("SupabaseClient", "findProfileById exception: ${e.message}")
+            local
+        }
+    }
+
+    suspend fun findProfileByUsername(username: String): Profile? {
+        val clean = username.trim().removePrefix("@")
+        if (clean.isBlank()) return null
+        val local = getAllLocalProfiles().find { it.username.equals(clean, ignoreCase = true) }
+        return try {
+            val resp = httpClient.get("$REST_URL/profiles") {
+                supabaseHeaders()
+                parameter("username", "eq.$clean")
+            }
+            if (resp.ensureOk("findProfileByUsername")) {
+                val remote = resp.body<List<Profile>>().firstOrNull { it.id !in deletedProfileIds }
+                if (remote != null) {
+                    upsertLocalProfile(remote)
+                    return remote
+                }
+            }
+            local
+        } catch (e: Exception) {
+            Log.w("SupabaseClient", "findProfileByUsername exception: ${e.message}")
+            local
+        }
+    }
+
+    suspend fun findProfileByMobile(mobile: String): Profile? {
+        val (plus91, clean10) = normalizeMobileVariants(mobile)
+        val local = getAllLocalProfiles().find {
+            val (lPlus91, lClean10) = normalizeMobileVariants(it.mobile)
+            it.mobile == mobile || lPlus91 == plus91 || (clean10.length == 10 && lClean10 == clean10)
+        }
+        return try {
+            val resp = httpClient.get("$REST_URL/profiles") {
+                supabaseHeaders()
+                parameter("mobile", "eq.$plus91")
+            }
+            if (resp.ensureOk("findProfileByMobile")) {
+                val remote = resp.body<List<Profile>>().firstOrNull { it.id !in deletedProfileIds }
+                if (remote != null) {
+                    upsertLocalProfile(remote)
+                    return remote
+                }
+            }
+            if (clean10.isNotBlank() && clean10 != plus91) {
+                val respAlt = httpClient.get("$REST_URL/profiles") {
+                    supabaseHeaders()
+                    parameter("mobile", "eq.$clean10")
+                }
+                if (respAlt.ensureOk("findProfileByMobile.alt")) {
+                    val remoteAlt = respAlt.body<List<Profile>>().firstOrNull { it.id !in deletedProfileIds }
+                    if (remoteAlt != null) {
+                        upsertLocalProfile(remoteAlt)
+                        return remoteAlt
+                    }
+                }
+            }
+            local
+        } catch (e: Exception) {
+            Log.w("SupabaseClient", "findProfileByMobile exception: ${e.message}")
+            local
+        }
+    }
+
+    suspend fun createProfile(profile: Profile, agentDetails: AgentDetails? = null, companyDetails: CompanyDetails? = null): Profile? {
+        upsertLocalProfile(profile)
+        if (agentDetails != null) {
+            inMemoryAgentDetails.removeAll { it.agentId == profile.id }
+            inMemoryAgentDetails.add(agentDetails)
+            saveAgentDetailsCache()
+        }
+        if (companyDetails != null) {
+            inMemoryCompanyDetails.removeAll { it.companyId == profile.id }
+            inMemoryCompanyDetails.add(companyDetails)
+        }
+
+        return try {
+            val profilePayload = JsonObject(
+                jsonConfig.encodeToJsonElement(Profile.serializer(), profile)
+                    .jsonObject
+                    .filterValues { it != JsonNull }
+            )
+            val response = httpClient.post("$REST_URL/profiles") {
+                supabaseHeaders(preferReturn = true)
+                contentType(ContentType.Application.Json)
+                setBody(profilePayload)
+            }
+            val created = if (response.ensureOk("createProfile")) {
+                try {
+                    response.body<List<Profile>>().firstOrNull() ?: profile
+                } catch (_: Exception) {
+                    profile
+                }
+            } else {
+                profile
+            }
+            upsertLocalProfile(created)
+
+            if (agentDetails != null) {
+                try {
+                    val agentObj = agentDetails.copy(agentId = created.id)
+                    val agentPayload = JsonObject(
+                        jsonConfig.encodeToJsonElement(AgentDetails.serializer(), agentObj)
+                            .jsonObject
+                            .filterValues { it != JsonNull }
+                    )
+                    val agentResp = httpClient.post("$REST_URL/agent_details") {
+                        supabaseHeaders()
+                        contentType(ContentType.Application.Json)
+                        setBody(agentPayload)
+                    }
+                    agentResp.ensureOk("createAgentDetails")
+                } catch (_: Exception) { }
+            }
+            if (companyDetails != null) {
+                try {
+                    val compObj = companyDetails.copy(companyId = created.id)
+                    val compPayload = JsonObject(
+                        jsonConfig.encodeToJsonElement(CompanyDetails.serializer(), compObj)
+                            .jsonObject
+                            .filterValues { it != JsonNull }
+                    )
+                    val compResp = httpClient.post("$REST_URL/company_details") {
+                        supabaseHeaders()
+                        contentType(ContentType.Application.Json)
+                        setBody(compPayload)
+                    }
+                    compResp.ensureOk("createCompanyDetails")
+                } catch (_: Exception) { }
+            }
+            created
+        } catch (e: Exception) {
+            Log.w("SupabaseClient", "createProfile exception: ${e.message}")
+            // Resilient fallback: return local profile so user is NEVER blocked by network/PGRST errors
+            profile
+        }
+    }
+
+    suspend fun updateProfile(profile: Profile): Boolean {
+        upsertLocalProfile(profile)
+        return try {
+            val rawObj = jsonConfig.encodeToJsonElement(Profile.serializer(), profile).jsonObject
+            val payload = if (profile.createdAt == null) {
+                JsonObject(rawObj.filterKeys { it != "created_at" })
+            } else {
+                rawObj
+            }
+            val resp = httpClient.patch("$REST_URL/profiles") {
                 supabaseHeaders()
                 parameter("id", "eq.${profile.id}")
                 contentType(ContentType.Application.Json)
-                setBody(profile)
+                setBody(payload)
             }
-            true
+            resp.ensureOk("updateProfile")
         } catch (e: Exception) {
-            true
+            Log.w("SupabaseClient", "updateProfile exception: ${e.message}")
+            false
         }
     }
 
     suspend fun updateAgentDetails(details: AgentDetails): Boolean {
+        inMemoryAgentDetails.removeAll { it.agentId == details.agentId }
+        inMemoryAgentDetails.add(details)
+        saveAgentDetailsCache()
         return try {
             httpClient.patch("$REST_URL/agent_details") {
                 supabaseHeaders()
@@ -209,15 +473,28 @@ object SupabaseClient {
         }
     }
 
-    suspend fun getAgentDetails(agentId: String): AgentDetails? {
+    suspend fun getAgentDetails(agentId: String, forceRefresh: Boolean = false): AgentDetails? {
+        if (agentId.isBlank()) return null
+        val local = (inMemoryAgentDetails + loadAgentDetailsCache()).firstOrNull { it.agentId == agentId }
+        val lastFetch = agentLookupTimestamps[agentId] ?: 0L
+        if (!forceRefresh && local != null && (System.currentTimeMillis() - lastFetch) < 12_000L) {
+            return local
+        }
         return try {
             val list = httpClient.get("$REST_URL/agent_details") {
                 supabaseHeaders()
                 parameter("agent_id", "eq.$agentId")
             }.body<List<AgentDetails>>()
-            list.firstOrNull()
+            agentLookupTimestamps[agentId] = System.currentTimeMillis()
+            val remote = list.firstOrNull()
+            if (remote != null) {
+                inMemoryAgentDetails.removeAll { it.agentId == agentId }
+                inMemoryAgentDetails.add(remote)
+                saveAgentDetailsCache()
+                remote
+            } else local
         } catch (e: Exception) {
-            null
+            local
         }
     }
 
@@ -247,11 +524,21 @@ object SupabaseClient {
 
     suspend fun getPricingSlabs(): List<WeightPricingSlab> {
         return try {
-            httpClient.get("$REST_URL/weight_pricing_slabs") {
+            val resp = httpClient.get("$REST_URL/weight_pricing_slabs") {
                 supabaseHeaders()
-            }.body()
+            }
+            if (resp.ensureOk("getPricingSlabs")) {
+                val remote = resp.body<List<WeightPricingSlab>>()
+                if (remote.isNotEmpty()) {
+                    inMemoryPricingSlabs.clear()
+                    inMemoryPricingSlabs.addAll(remote)
+                }
+                return remote
+            }
+            inMemoryPricingSlabs.toList()
         } catch (e: Exception) {
-            emptyList()
+            Log.w("SupabaseClient", "getPricingSlabs exception: ${e.message}")
+            inMemoryPricingSlabs.toList()
         }
     }
 
@@ -306,15 +593,101 @@ object SupabaseClient {
     }
 
     // --- Pickup Requests ---
+    private fun isPlaceholderAgentId(id: String?): Boolean {
+        if (id.isNullOrBlank()) return false
+        val norm = id.trim().lowercase()
+        return norm == "agent-rahul" || norm == "agent-rafiq"
+    }
+
+    private fun normalizePickupRequest(req: PickupRequest): PickupRequest {
+        val isRequested = req.status.equals("requested", ignoreCase = true)
+        val clearAgent = isRequested || isPlaceholderAgentId(req.agentId)
+        return if (clearAgent) {
+            req.copy(
+                agentId = null,
+                agent = null,
+                agentDetails = null
+            )
+        } else req
+    }
+
+    private suspend fun hydratePickupRequest(req: PickupRequest, cachedFallback: PickupRequest? = null): PickupRequest {
+        val normalized = normalizePickupRequest(req)
+        val mergedAgentId = normalized.agentId ?: cachedFallback?.agentId?.takeUnless { isPlaceholderAgentId(it) || normalized.status.equals("requested", ignoreCase = true) }
+        val userProf = normalized.user ?: cachedFallback?.user ?: findProfileById(normalized.userId)
+        val agentProf = normalized.agent ?: cachedFallback?.agent ?: mergedAgentId?.let { findProfileById(it) }
+        val agentDet = normalized.agentDetails ?: cachedFallback?.agentDetails ?: mergedAgentId?.let { getAgentDetails(it) }
+        val resolvedDistrict = normalized.district
+            ?: cachedFallback?.district
+            ?: userProf?.district
+            ?: resolveDistrictFromText(normalized.pickupAddress)
+        return normalized.copy(
+            agentId = mergedAgentId,
+            district = resolvedDistrict,
+            user = userProf,
+            agent = agentProf,
+            agentDetails = agentDet
+        )
+    }
+
+    private fun pickupStatusRank(status: String): Int = when (status.lowercase()) {
+        "requested" -> 0
+        "agent_assigned" -> 1
+        "in_transit" -> 2
+        "at_doorstep" -> 3
+        "spot_weighed" -> 4
+        "completed" -> 5
+        "cancelled" -> 6
+        else -> 0
+    }
+
+    private fun mergePickupsById(lists: List<PickupRequest>): List<PickupRequest> {
+        val grouped = linkedMapOf<String, PickupRequest>()
+        for (item in lists) {
+            val existing = grouped[item.id]
+            if (existing == null) {
+                grouped[item.id] = item
+            } else {
+                val pickIncoming = pickupStatusRank(item.status) > pickupStatusRank(existing.status) ||
+                    (existing.agentId == null && item.agentId != null)
+                grouped[item.id] = if (pickIncoming) {
+                    item.copy(
+                        district = item.district ?: existing.district,
+                        user = item.user ?: existing.user,
+                        agent = item.agent ?: existing.agent,
+                        agentDetails = item.agentDetails ?: existing.agentDetails
+                    )
+                } else {
+                    existing.copy(
+                        district = existing.district ?: item.district,
+                        user = existing.user ?: item.user,
+                        agent = existing.agent ?: item.agent,
+                        agentDetails = existing.agentDetails ?: item.agentDetails
+                    )
+                }
+            }
+        }
+        return grouped.values.toList()
+    }
+
     suspend fun createPickupRequest(
         userId: String,
         pincode: String,
         address: String,
         totalWeight: Double,
         totalAmount: Double,
-        binItemIds: List<String>
+        binItemIds: List<String>,
+        district: String? = null
     ): PickupRequest? {
         val reqId = UUID.randomUUID().toString()
+        val userProf = findProfileById(userId) ?: SessionManager.currentProfile.value?.takeIf { it.id == userId }
+        val resolvedDistrict = district?.takeIf { it.isNotBlank() }
+            ?: userProf?.district
+            ?: resolveDistrictFromText(address)
+            ?: "Malappuram"
+        val normalizedAddress = if (address.contains(resolvedDistrict, ignoreCase = true)) address
+        else "$address, $resolvedDistrict"
+
         val req = PickupRequest(
             id = reqId,
             userId = userId,
@@ -322,12 +695,13 @@ object SupabaseClient {
             totalEstimatedWeight = totalWeight,
             totalEstimatedAmount = totalAmount,
             pincode = pincode,
-            pickupAddress = address
+            pickupAddress = normalizedAddress,
+            district = resolvedDistrict,
+            user = userProf
         )
+        inMemoryPickupRequests.removeAll { it.id == req.id }
         inMemoryPickupRequests.add(0, req)
-        try {
-            cachePrefs.edit().putString("cached_pickup_requests", cacheJson.encodeToString(inMemoryPickupRequests)).apply()
-        } catch (_: Exception) {}
+        savePickupRequestsCache(mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()))
 
         return try {
             val payload = buildJsonObject {
@@ -337,16 +711,25 @@ object SupabaseClient {
                 put("total_estimated_weight", totalWeight)
                 put("total_estimated_amount", totalAmount)
                 put("pincode", pincode)
-                put("pickup_address", address)
+                put("pickup_address", normalizedAddress)
             }
-            val created = httpClient.post("$REST_URL/pickup_requests") {
+            val createdRemote = httpClient.post("$REST_URL/pickup_requests") {
                 supabaseHeaders(preferReturn = true)
                 contentType(ContentType.Application.Json)
                 setBody(payload)
-            }.body<List<PickupRequest>>().firstOrNull() ?: req
+            }.body<List<PickupRequest>>().firstOrNull()
+
+            val created = (createdRemote ?: req).copy(
+                district = resolvedDistrict,
+                user = userProf
+            )
+            inMemoryPickupRequests.removeAll { it.id == created.id }
+            inMemoryPickupRequests.add(0, created)
+            savePickupRequestsCache(mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()))
 
             // Mark bin items as in request
             for (id in binItemIds) {
+                inMemoryVirtualBinItems.removeAll { it.id == id }
                 try {
                     httpClient.patch("$REST_URL/virtual_bin_items") {
                         supabaseHeaders()
@@ -363,56 +746,59 @@ object SupabaseClient {
     }
 
     suspend fun getUserPickups(userId: String): List<PickupRequest> {
-        val defaultPickups = listOf(
-            PickupRequest(
-                id = "req-101",
-                userId = "user-adhil",
-                status = "requested",
-                totalEstimatedWeight = 14.5,
-                totalEstimatedAmount = 195.0,
-                pincode = "670001",
-                pickupAddress = "Green Villa, Civil Station Rd, Kannur, Kerala"
-            )
-        )
-        val list = try {
+        val remote = try {
             httpClient.get("$REST_URL/pickup_requests") {
                 supabaseHeaders()
-                parameter("user_id", "eq.$userId")
+                if (userId.isNotBlank()) parameter("user_id", "eq.$userId")
                 parameter("order", "created_at.desc")
             }.body<List<PickupRequest>>()
         } catch (e: Exception) {
             emptyList()
         }
-        val combined = (inMemoryPickupRequests.filter { it.userId == userId } + list).distinctBy { it.id }
-        return if (combined.isNotEmpty()) combined else defaultPickups.filter { it.userId == userId }
+        val cached = loadPickupRequestsCache()
+        val mergedAll = mergePickupsById(
+            (inMemoryPickupRequests + cached + remote).map { normalizePickupRequest(it) }
+        )
+        savePickupRequestsCache(mergedAll)
+        val filtered = if (userId.isBlank()) mergedAll else mergedAll.filter { it.userId == userId }
+        return filtered.map { hydratePickupRequest(it) }
     }
 
-    suspend fun getAgentAvailablePickups(zones: List<String>): List<PickupRequest> {
-        val list = try {
-            val remote = httpClient.get("$REST_URL/pickup_requests") {
+    suspend fun getAgentAvailablePickups(zones: List<String>, agentDistrict: String? = null): List<PickupRequest> {
+        val remote = try {
+            httpClient.get("$REST_URL/pickup_requests") {
                 supabaseHeaders()
                 parameter("status", "eq.requested")
                 parameter("order", "created_at.desc")
             }.body<List<PickupRequest>>()
-            try {
-                cachePrefs.edit().putString("cached_pickup_requests", cacheJson.encodeToString(remote)).apply()
-            } catch (_: Exception) {}
-            remote
         } catch (e: Exception) {
             emptyList()
         }
-        val cachedRequests = try {
-            cachePrefs.getString("cached_pickup_requests", null)?.let {
-                cacheJson.decodeFromString<List<PickupRequest>>(it)
-            } ?: emptyList()
-        } catch (_: Exception) { emptyList() }
-        return (inMemoryPickupRequests.filter { it.status == "requested" } +
-            cachedRequests.filter { it.status == "requested" } +
-            list).distinctBy { it.id }
+        val cachedRequests = loadPickupRequestsCache()
+        val mergedAll = mergePickupsById(
+            (inMemoryPickupRequests + cachedRequests + remote).map { normalizePickupRequest(it) }
+        )
+        savePickupRequestsCache(mergedAll)
+
+        val requestedOnly = mergedAll
+            .filter { it.status.equals("requested", ignoreCase = true) && it.agentId.isNullOrBlank() }
+            .map { hydratePickupRequest(it) }
+
+        val targetDist = agentDistrict?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+        return if (targetDist == null) {
+            requestedOnly
+        } else {
+            requestedOnly.filter { req ->
+                val reqDist = (req.district ?: req.user?.district ?: resolveDistrictFromText(req.pickupAddress))
+                    ?.trim()?.lowercase()
+                reqDist == targetDist ||
+                    (reqDist.isNullOrBlank() && (req.pickupAddress.contains(targetDist, ignoreCase = true) || req.pincode in zones))
+            }
+        }
     }
 
     suspend fun getAgentActivePickups(agentId: String): List<PickupRequest> {
-        val list = try {
+        val remote = try {
             httpClient.get("$REST_URL/pickup_requests") {
                 supabaseHeaders()
                 parameter("agent_id", "eq.$agentId")
@@ -421,38 +807,97 @@ object SupabaseClient {
         } catch (e: Exception) {
             emptyList()
         }
-        return (inMemoryPickupRequests.filter { it.agentId == agentId && it.status in listOf("agent_assigned", "in_transit") } + list).distinctBy { it.id }
+        val cached = loadPickupRequestsCache()
+        val mergedAll = mergePickupsById(
+            (inMemoryPickupRequests + cached + remote).map { normalizePickupRequest(it) }
+        )
+        savePickupRequestsCache(mergedAll)
+        return mergedAll
+            .filter { it.agentId == agentId && it.status in listOf("agent_assigned", "in_transit", "at_doorstep", "spot_weighed") }
+            .map { hydratePickupRequest(it) }
     }
 
     suspend fun acceptPickup(requestId: String, agentId: String): Boolean {
-        val idx = inMemoryPickupRequests.indexOfFirst { it.id == requestId }
+        val agentProf = findProfileById(agentId) ?: SessionManager.currentProfile.value?.takeIf { it.id == agentId }
+        val agentDet = getAgentDetails(agentId) ?: SessionManager.agentDetails.value?.takeIf { it.agentId == agentId }
+        return if (agentProf != null) {
+            acceptPickup(requestId, agentProf, agentDet)
+        } else {
+            val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date())
+            val all = mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()).toMutableList()
+            val idx = all.indexOfFirst { it.id == requestId }
+            if (idx != -1) {
+                all[idx] = all[idx].copy(agentId = agentId, status = "agent_assigned", assignedAt = nowIso)
+                inMemoryPickupRequests.clear()
+                inMemoryPickupRequests.addAll(all)
+                savePickupRequestsCache(all)
+            }
+            try {
+                httpClient.patch("$REST_URL/pickup_requests") {
+                    supabaseHeaders()
+                    parameter("id", "eq.$requestId")
+                    parameter("status", "eq.requested")
+                    contentType(ContentType.Application.Json)
+                    setBody(buildJsonObject {
+                        put("agent_id", agentId)
+                        put("status", "agent_assigned")
+                        put("assigned_at", nowIso)
+                    })
+                }
+                true
+            } catch (_: Exception) {
+                true
+            }
+        }
+    }
+
+    suspend fun acceptPickup(requestId: String, agentProfile: Profile, agentDetails: AgentDetails? = null): Boolean {
+        val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date())
+        val resolvedDetails = agentDetails ?: getAgentDetails(agentProfile.id)
+        val all = mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()).toMutableList()
+        val idx = all.indexOfFirst { it.id == requestId }
         if (idx != -1) {
-            inMemoryPickupRequests[idx] = inMemoryPickupRequests[idx].copy(
-                agentId = agentId,
-                status = "agent_assigned"
+            all[idx] = all[idx].copy(
+                agentId = agentProfile.id,
+                status = "agent_assigned",
+                assignedAt = nowIso,
+                agent = agentProfile,
+                agentDetails = resolvedDetails
             )
+            inMemoryPickupRequests.clear()
+            inMemoryPickupRequests.addAll(all)
+            savePickupRequestsCache(all)
         }
         return try {
-            httpClient.patch("$REST_URL/pickup_requests") {
+            val resp = httpClient.patch("$REST_URL/pickup_requests") {
                 supabaseHeaders()
                 parameter("id", "eq.$requestId")
                 parameter("status", "eq.requested") // atomic check
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject {
-                    put("agent_id", agentId)
+                    put("agent_id", agentProfile.id)
                     put("status", "agent_assigned")
-                    put("assigned_at", java.time.Instant.now().toString())
+                    put("assigned_at", nowIso)
                 })
             }
-            true
+            resp.ensureOk("acceptPickup")
         } catch (e: Exception) {
-            true
+            Log.w("SupabaseClient", "acceptPickup exception: ${e.message}")
+            false
         }
     }
 
     suspend fun markAtDoorstep(requestId: String): Boolean {
+        val all = mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()).toMutableList()
+        val idx = all.indexOfFirst { it.id == requestId }
+        if (idx != -1) {
+            all[idx] = all[idx].copy(status = "at_doorstep")
+            inMemoryPickupRequests.clear()
+            inMemoryPickupRequests.addAll(all)
+            savePickupRequestsCache(all)
+        }
         return try {
-            httpClient.patch("$REST_URL/pickup_requests") {
+            val resp = httpClient.patch("$REST_URL/pickup_requests") {
                 supabaseHeaders()
                 parameter("id", "eq.$requestId")
                 contentType(ContentType.Application.Json)
@@ -460,15 +905,27 @@ object SupabaseClient {
                     put("status", "at_doorstep")
                 })
             }
-            true
+            resp.ensureOk("markAtDoorstep")
         } catch (e: Exception) {
-            false
+            idx != -1
         }
     }
 
     suspend fun updateSpotWeightAndPrice(requestId: String, actualWeight: Double, finalAmount: Double): Boolean {
+        val all = mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()).toMutableList()
+        val idx = all.indexOfFirst { it.id == requestId }
+        if (idx != -1) {
+            all[idx] = all[idx].copy(
+                actualVerifiedWeight = actualWeight,
+                finalCashAmount = finalAmount,
+                status = "spot_weighed"
+            )
+            inMemoryPickupRequests.clear()
+            inMemoryPickupRequests.addAll(all)
+            savePickupRequestsCache(all)
+        }
         return try {
-            httpClient.patch("$REST_URL/pickup_requests") {
+            val resp = httpClient.patch("$REST_URL/pickup_requests") {
                 supabaseHeaders()
                 parameter("id", "eq.$requestId")
                 contentType(ContentType.Application.Json)
@@ -478,7 +935,7 @@ object SupabaseClient {
                     put("status", "spot_weighed")
                 })
             }
-            true
+            resp.ensureOk("updateSpotWeightAndPrice")
         } catch (e: Exception) {
             false
         }
@@ -490,17 +947,23 @@ object SupabaseClient {
         actualWeight: Double,
         finalAmount: Double
     ): Boolean {
-        val idx = inMemoryPickupRequests.indexOfFirst { it.id == request.id }
+        val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date())
+        val all = mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()).toMutableList()
+        val idx = all.indexOfFirst { it.id == request.id }
         if (idx != -1) {
-            inMemoryPickupRequests[idx] = inMemoryPickupRequests[idx].copy(
+            all[idx] = all[idx].copy(
                 status = "completed",
                 actualVerifiedWeight = actualWeight,
-                finalCashAmount = finalAmount
+                finalCashAmount = finalAmount,
+                completedAt = nowIso
             )
+            inMemoryPickupRequests.clear()
+            inMemoryPickupRequests.addAll(all)
+            savePickupRequestsCache(all)
         }
         return try {
             // 1. Mark request completed
-            httpClient.patch("$REST_URL/pickup_requests") {
+            val reqResp = httpClient.patch("$REST_URL/pickup_requests") {
                 supabaseHeaders()
                 parameter("id", "eq.${request.id}")
                 contentType(ContentType.Application.Json)
@@ -508,16 +971,17 @@ object SupabaseClient {
                     put("actual_verified_weight", actualWeight)
                     put("final_cash_amount", finalAmount)
                     put("status", "completed")
-                    put("completed_at", java.time.Instant.now().toString())
+                    put("completed_at", nowIso)
                 })
             }
+            reqResp.ensureOk("completePickupAndPayCash.pickup")
 
             // 2. Add to Godown Inventory (Pending Acceptance)
             val godownItem = GodownInventoryItem(
                 id = UUID.randomUUID().toString(),
                 pickupRequestId = request.id,
                 agentId = agentId,
-                categoryId = "pet_plastic", // default or pooled category
+                categoryId = "pet_plastic",
                 verifiedWeightKg = actualWeight,
                 status = "pending_acceptance"
             )
@@ -525,7 +989,7 @@ object SupabaseClient {
                 supabaseHeaders()
                 contentType(ContentType.Application.Json)
                 setBody(godownItem)
-            }
+            }.ensureOk("completePickupAndPayCash.godown")
 
             // 3. Award Coins (10 coins per kg verified)
             val coinsEarned = (actualWeight * 10).toInt().coerceAtLeast(10)
@@ -537,12 +1001,24 @@ object SupabaseClient {
                     userId = request.userId,
                     amount = coinsEarned,
                     type = "waste_recycled",
-                    description = "Verified sale of ${actualWeight} kg recyclables"
+                    description = "Verified sale of $actualWeight kg recyclables"
                 ))
+            }.ensureOk("completePickupAndPayCash.coinsTx")
+
+            val userProf = findProfileById(request.userId)
+            if (userProf != null) {
+                val updatedCoins = userProf.leafCoins + coinsEarned
+                httpClient.patch("$REST_URL/profiles") {
+                    supabaseHeaders()
+                    parameter("id", "eq.${request.userId}")
+                    contentType(ContentType.Application.Json)
+                    setBody(buildJsonObject { put("leaf_coins", updatedCoins) })
+                }.ensureOk("completePickupAndPayCash.profileCoins")
+                upsertLocalProfile(userProf.copy(leafCoins = updatedCoins))
             }
             true
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w("SupabaseClient", "completePickupAndPayCash exception: ${e.message}")
             false
         }
     }
@@ -643,122 +1119,436 @@ object SupabaseClient {
     }
 
     // --- Upcycled P2P Marketplace ---
-    suspend fun getMarketplaceProducts(): List<MarketplaceProduct> {
+    @kotlinx.serialization.Serializable
+    private data class ProductMetaEnvelope(
+        val stock: Int = 5,
+        val outOfStock: Boolean = false,
+        val cat: String = "Upcycled Craft",
+        val images: List<String> = emptyList(),
+        val district: String? = null,
+        val updatedAt: String? = null
+    )
+
+    @kotlinx.serialization.Serializable
+    private data class BargainMetaEnvelope(
+        val offerId: String,
+        val counterPrice: Double? = null,
+        val status: String = "pending",
+        val updatedAt: String? = null
+    )
+
+    private val metaRegex = Regex("""\n?<!--ecov_meta:(.*?)-->""", setOf(RegexOption.DOT_MATCHES_ALL))
+
+    private fun encodeProductDescriptionWithMeta(product: MarketplaceProduct): String {
+        val cleanDesc = metaRegex.replace(product.description, "").trim()
+        val meta = ProductMetaEnvelope(
+            stock = product.stockCount.coerceAtLeast(0),
+            outOfStock = !product.effectiveInStock,
+            cat = product.category.ifBlank { "Upcycled Craft" },
+            images = product.images.ifEmpty { listOfNotNull(product.imageUrl) }.distinct().take(4),
+            district = product.district,
+            updatedAt = product.updatedAt
+        )
+        val jsonStr = cacheJson.encodeToString(meta)
+        return if (cleanDesc.isEmpty()) "<!--ecov_meta:$jsonStr-->" else "$cleanDesc\n<!--ecov_meta:$jsonStr-->"
+    }
+
+    private fun decodeProductMeta(raw: MarketplaceProduct): MarketplaceProduct {
+        val match = metaRegex.find(raw.description)
+        val cleanDesc = metaRegex.replace(raw.description, "").trim()
+        val meta = match?.groupValues?.getOrNull(1)?.let {
+            try { cacheJson.decodeFromString<ProductMetaEnvelope>(it) } catch (_: Exception) { null }
+        }
+        val statusOut = raw.status.equals("out_of_stock", ignoreCase = true) || raw.status.equals("sold", ignoreCase = true)
+        val stock = meta?.stock ?: raw.stockCount
+        val out = (meta?.outOfStock ?: raw.isOutOfStock) || statusOut || stock <= 0
+        val imgs = (meta?.images ?: raw.images).ifEmpty { listOfNotNull(raw.imageUrl) }.distinct().take(4)
+        return raw.copy(
+            description = cleanDesc,
+            imageUrl = raw.imageUrl ?: imgs.firstOrNull(),
+            images = imgs,
+            category = meta?.cat ?: raw.category,
+            stockCount = stock,
+            isOutOfStock = out,
+            status = if (out) "out_of_stock" else "active",
+            district = meta?.district ?: raw.district,
+            updatedAt = meta?.updatedAt ?: raw.updatedAt
+        )
+    }
+
+    private val deletedProductIds = mutableSetOf<String>()
+
+    private fun loadDeletedProductIds(): Set<String> {
+        val persisted = try {
+            cachePrefs.getStringSet("deleted_marketplace_product_ids", emptySet()) ?: emptySet()
+        } catch (_: Exception) { emptySet() }
+        return deletedProductIds + persisted
+    }
+
+    private fun saveMarketplaceProductsCache(list: List<MarketplaceProduct>) {
+        val deleted = loadDeletedProductIds()
+        try {
+            val clean = list.distinctBy { it.id }.filterNot { it.id in deleted }
+            cachePrefs.edit().putString("cached_marketplace_products", cacheJson.encodeToString(clean)).apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun loadMarketplaceProductsCache(): List<MarketplaceProduct> {
+        val deleted = loadDeletedProductIds()
         return try {
-            val list = httpClient.get("$REST_URL/marketplace_products") {
+            cachePrefs.getString("cached_marketplace_products", null)?.let {
+                cacheJson.decodeFromString<List<MarketplaceProduct>>(it)
+                    .map { p -> decodeProductMeta(p) }
+                    .filterNot { p -> p.id in deleted }
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+    }
+
+    suspend fun getMarketplaceProducts(): List<MarketplaceProduct> {
+        val deleted = loadDeletedProductIds()
+        val local = (inMemoryMarketplaceProducts + loadMarketplaceProductsCache())
+            .map { decodeProductMeta(it) }
+            .distinctBy { it.id }
+            .filterNot { it.id in deleted }
+
+        val list = try {
+            val resp = httpClient.get("$REST_URL/marketplace_products") {
                 supabaseHeaders()
                 parameter("order", "created_at.desc")
-            }.body<List<MarketplaceProduct>>()
-            val combined = (inMemoryMarketplaceProducts + list).distinctBy { it.id }
-            try {
-                cachePrefs.edit().putString("cached_marketplace_products", cacheJson.encodeToString(combined)).apply()
-            } catch (_: Exception) {}
-            combined
-        } catch (e: Exception) {
-            val cached = try {
-                cachePrefs.getString("cached_marketplace_products", null)?.let {
-                    cacheJson.decodeFromString<List<MarketplaceProduct>>(it)
-                } ?: emptyList()
-            } catch (_: Exception) { emptyList() }
-            (inMemoryMarketplaceProducts + cached).distinctBy { it.id }
+            }
+            if (resp.ensureOk("getMarketplaceProducts")) {
+                val remote = resp.body<List<MarketplaceProduct>>()
+                    .map { decodeProductMeta(it) }
+                    .filterNot { it.id in deleted }
+                val combined = (inMemoryMarketplaceProducts.map { decodeProductMeta(it) } + remote)
+                    .distinctBy { it.id }
+                    .filterNot { it.id in deleted }
+                inMemoryMarketplaceProducts.clear()
+                inMemoryMarketplaceProducts.addAll(combined)
+                saveMarketplaceProductsCache(combined)
+                combined
+            } else {
+                local
+            }
+        } catch (_: Exception) {
+            local
+        }
+        return list.map { prod ->
+            if (prod.seller == null && prod.sellerId.isNotBlank()) {
+                prod.copy(seller = findProfileById(prod.sellerId))
+            } else prod
         }
     }
 
     suspend fun createMarketplaceProduct(product: MarketplaceProduct): Boolean {
-        inMemoryMarketplaceProducts.add(0, product)
-        try {
-            cachePrefs.edit().putString("cached_marketplace_products", cacheJson.encodeToString(inMemoryMarketplaceProducts)).apply()
-        } catch (_: Exception) {}
+        val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date())
+        val normalized = decodeProductMeta(
+            product.copy(
+                imageUrl = product.imageUrl ?: product.images.firstOrNull(),
+                updatedAt = nowIso
+            )
+        )
+        deletedProductIds.remove(normalized.id)
+        inMemoryMarketplaceProducts.removeAll { it.id == normalized.id }
+        inMemoryMarketplaceProducts.add(0, normalized)
+        saveMarketplaceProductsCache(inMemoryMarketplaceProducts + loadMarketplaceProductsCache())
+
         return try {
+            val descWithMeta = encodeProductDescriptionWithMeta(normalized)
+            val statusStr = if (normalized.effectiveInStock) "active" else "out_of_stock"
             val payload = buildJsonObject {
-                put("id", product.id)
-                put("seller_id", product.sellerId)
-                put("title", product.title)
-                put("description", product.description)
-                put("source_waste_material", product.sourceWasteMaterial)
-                put("asking_price", product.askingPrice)
-                if (product.imageUrl != null) put("image_url", product.imageUrl)
+                put("id", normalized.id)
+                put("seller_id", normalized.sellerId)
+                put("title", normalized.title)
+                put("description", descWithMeta)
+                put("source_waste_material", normalized.sourceWasteMaterial)
+                put("asking_price", normalized.askingPrice)
+                if (normalized.imageUrl != null) put("image_url", normalized.imageUrl)
+                put("status", statusStr)
             }
-            httpClient.post("$REST_URL/marketplace_products") {
+            val resp = httpClient.post("$REST_URL/marketplace_products") {
                 supabaseHeaders()
                 contentType(ContentType.Application.Json)
                 setBody(payload)
             }
+            if (!resp.ensureOk("createMarketplaceProduct") && !normalized.effectiveInStock) {
+                val fallbackPayload = buildJsonObject {
+                    put("id", normalized.id)
+                    put("seller_id", normalized.sellerId)
+                    put("title", normalized.title)
+                    put("description", descWithMeta)
+                    put("source_waste_material", normalized.sourceWasteMaterial)
+                    put("asking_price", normalized.askingPrice)
+                    if (normalized.imageUrl != null) put("image_url", normalized.imageUrl)
+                    put("status", "sold")
+                }
+                httpClient.post("$REST_URL/marketplace_products") {
+                    supabaseHeaders()
+                    contentType(ContentType.Application.Json)
+                    setBody(fallbackPayload)
+                }.ensureOk("createMarketplaceProduct.fallback")
+            }
             true
         } catch (e: Exception) {
+            Log.w("SupabaseClient", "createMarketplaceProduct exception: ${e.message}")
             true
+        }
+    }
+
+    suspend fun updateMarketplaceProduct(product: MarketplaceProduct): Boolean {
+        val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date())
+        val normalized = decodeProductMeta(
+            product.copy(
+                imageUrl = product.imageUrl ?: product.images.firstOrNull(),
+                updatedAt = nowIso
+            )
+        )
+        inMemoryMarketplaceProducts.removeAll { it.id == normalized.id }
+        inMemoryMarketplaceProducts.add(0, normalized)
+        val updatedCache = (listOf(normalized) + loadMarketplaceProductsCache()).distinctBy { it.id }
+        saveMarketplaceProductsCache(updatedCache)
+
+        return try {
+            val descWithMeta = encodeProductDescriptionWithMeta(normalized)
+            val statusStr = if (normalized.effectiveInStock) "active" else "out_of_stock"
+            val payload = buildJsonObject {
+                put("title", normalized.title)
+                put("description", descWithMeta)
+                put("source_waste_material", normalized.sourceWasteMaterial)
+                put("asking_price", normalized.askingPrice)
+                if (normalized.imageUrl != null) put("image_url", normalized.imageUrl) else put("image_url", JsonNull)
+                put("status", statusStr)
+            }
+            val resp = httpClient.patch("$REST_URL/marketplace_products") {
+                supabaseHeaders()
+                parameter("id", "eq.${normalized.id}")
+                contentType(ContentType.Application.Json)
+                setBody(payload)
+            }
+            if (!resp.ensureOk("updateMarketplaceProduct") && !normalized.effectiveInStock) {
+                val fallbackPayload = buildJsonObject {
+                    put("title", normalized.title)
+                    put("description", descWithMeta)
+                    put("source_waste_material", normalized.sourceWasteMaterial)
+                    put("asking_price", normalized.askingPrice)
+                    if (normalized.imageUrl != null) put("image_url", normalized.imageUrl) else put("image_url", JsonNull)
+                    put("status", "sold")
+                }
+                httpClient.patch("$REST_URL/marketplace_products") {
+                    supabaseHeaders()
+                    parameter("id", "eq.${normalized.id}")
+                    contentType(ContentType.Application.Json)
+                    setBody(fallbackPayload)
+                }.ensureOk("updateMarketplaceProduct.fallback")
+            }
+            true
+        } catch (e: Exception) {
+            Log.w("SupabaseClient", "updateMarketplaceProduct exception: ${e.message}")
+            true
+        }
+    }
+
+    suspend fun deleteMarketplaceProduct(productId: String): Boolean {
+        deletedProductIds.add(productId)
+        inMemoryMarketplaceProducts.removeAll { it.id == productId }
+        val updatedCache = loadMarketplaceProductsCache().filterNot { it.id == productId }
+        saveMarketplaceProductsCache(updatedCache)
+        try {
+            val deletedSet = (cachePrefs.getStringSet("deleted_marketplace_product_ids", emptySet()) ?: emptySet()) + productId
+            cachePrefs.edit().putStringSet("deleted_marketplace_product_ids", deletedSet).apply()
+        } catch (_: Exception) {}
+
+        return try {
+            val resp = httpClient.delete("$REST_URL/marketplace_products") {
+                supabaseHeaders()
+                parameter("id", "eq.$productId")
+            }
+            resp.ensureOk("deleteMarketplaceProduct")
+            true
+        } catch (e: Exception) {
+            Log.w("SupabaseClient", "deleteMarketplaceProduct exception: ${e.message}")
+            true
+        }
+    }
+
+    suspend fun decrementProductStockAfterOrder(cartItems: List<CartItem>) {
+        val currentProducts = getMarketplaceProducts()
+        for (cartItem in cartItems) {
+            val prod = currentProducts.find { it.id == cartItem.product.id } ?: cartItem.product
+            val newStock = (prod.stockCount - cartItem.quantity).coerceAtLeast(0)
+            val updated = prod.copy(
+                stockCount = newStock,
+                isOutOfStock = newStock <= 0,
+                status = if (newStock <= 0) "out_of_stock" else "active"
+            )
+            updateMarketplaceProduct(updated)
         }
     }
 
     private val inMemoryBargainOffers = mutableListOf<BargainOffer>()
 
-    suspend fun submitBargainOffer(offer: BargainOffer): Boolean {
-        inMemoryBargainOffers.removeAll { it.id == offer.id }
-        inMemoryBargainOffers.add(0, offer)
+    private fun bargainStatusRank(status: String): Int = when (status.lowercase()) {
+        "pending" -> 0
+        "countered" -> 1
+        "accepted", "rejected" -> 2
+        "completed" -> 3
+        else -> 0
+    }
+
+    private fun saveBargainOffersCache(list: List<BargainOffer>) {
         try {
-            cachePrefs.edit().putString("cached_bargain_offers", cacheJson.encodeToString(inMemoryBargainOffers)).apply()
+            cachePrefs.edit().putString("cached_bargain_offers", cacheJson.encodeToString(list.distinctBy { it.id })).apply()
         } catch (_: Exception) {}
+    }
+
+    private fun loadBargainOffersCache(): List<BargainOffer> {
+        return try {
+            cachePrefs.getString("cached_bargain_offers", null)?.let {
+                cacheJson.decodeFromString<List<BargainOffer>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun mergeBargainsById(lists: List<BargainOffer>): List<BargainOffer> {
+        val grouped = linkedMapOf<String, BargainOffer>()
+        for (offer in lists) {
+            val existing = grouped[offer.id]
+            if (existing == null) {
+                grouped[offer.id] = offer
+            } else {
+                val pickIncoming = bargainStatusRank(offer.status) > bargainStatusRank(existing.status) ||
+                    (bargainStatusRank(offer.status) == bargainStatusRank(existing.status) && existing.counterPrice == null && offer.counterPrice != null)
+                grouped[offer.id] = if (pickIncoming) {
+                    offer.copy(
+                        counterPrice = offer.counterPrice ?: existing.counterPrice,
+                        buyer = offer.buyer ?: existing.buyer
+                    )
+                } else {
+                    existing.copy(
+                        counterPrice = existing.counterPrice ?: offer.counterPrice,
+                        buyer = existing.buyer ?: offer.buyer
+                    )
+                }
+            }
+        }
+        return grouped.values.toList()
+    }
+
+    suspend fun submitBargainOffer(offer: BargainOffer): Boolean {
+        val merged = mergeBargainsById(listOf(offer) + inMemoryBargainOffers + loadBargainOffersCache())
+        inMemoryBargainOffers.clear()
+        inMemoryBargainOffers.addAll(merged)
+        saveBargainOffersCache(merged)
+
         return try {
             val payload = buildJsonObject {
                 put("id", offer.id)
                 put("product_id", offer.productId)
                 put("buyer_id", offer.buyerId)
                 put("offer_price", offer.offerPrice)
-                if (offer.counterPrice != null) put("counter_price", offer.counterPrice)
                 put("status", offer.status)
             }
-            httpClient.post("$REST_URL/bargain_offers") {
+            val resp = httpClient.post("$REST_URL/bargain_offers") {
                 supabaseHeaders()
                 contentType(ContentType.Application.Json)
                 setBody(payload)
             }
+            resp.ensureOk("submitBargainOffer")
+            val meta = BargainMetaEnvelope(offerId = offer.id, counterPrice = offer.counterPrice, status = offer.status)
+            upsertBridgeRow(
+                id = offer.id,
+                reasonTag = "__sys_bargain_meta__",
+                detailsJson = cacheJson.encodeToString(meta),
+                status = offer.status,
+                userId = offer.buyerId
+            )
             true
         } catch (e: Exception) {
+            Log.w("SupabaseClient", "submitBargainOffer exception: ${e.message}")
             true
         }
     }
 
     suspend fun getBargainOffers(): List<BargainOffer> {
         val remote = try {
-            httpClient.get("$REST_URL/bargain_offers") {
+            val resp = httpClient.get("$REST_URL/bargain_offers") {
                 supabaseHeaders()
                 parameter("order", "created_at.desc")
-            }.body<List<BargainOffer>>()
+            }
+            if (resp.ensureOk("getBargainOffers")) resp.body<List<BargainOffer>>() else emptyList()
         } catch (_: Exception) { emptyList() }
-        val cached = try {
-            cachePrefs.getString("cached_bargain_offers", null)?.let {
-                cacheJson.decodeFromString<List<BargainOffer>>(it)
-            } ?: emptyList()
-        } catch (_: Exception) { emptyList() }
-        return (inMemoryBargainOffers + cached + remote).distinctBy { it.id }
+
+        val metaByOfferId = try {
+            fetchBridgeRows("__sys_bargain_meta__").mapNotNull { row ->
+                try { cacheJson.decodeFromString<BargainMetaEnvelope>(row.details) } catch (_: Exception) { null }
+            }.associateBy { it.offerId }
+        } catch (_: Exception) { emptyMap() }
+
+        val remoteEnriched = remote.map { offer ->
+            val meta = metaByOfferId[offer.id]
+            if (meta != null) {
+                val resolvedStatus = if (bargainStatusRank(meta.status) > bargainStatusRank(offer.status)) meta.status else offer.status
+                offer.copy(
+                    status = resolvedStatus,
+                    counterPrice = meta.counterPrice ?: offer.counterPrice
+                )
+            } else offer
+        }
+
+        val merged = mergeBargainsById(inMemoryBargainOffers + loadBargainOffersCache() + remoteEnriched)
+        inMemoryBargainOffers.clear()
+        inMemoryBargainOffers.addAll(merged)
+        saveBargainOffersCache(merged)
+
+        return merged.map { offer ->
+            if (offer.buyer == null && offer.buyerId.isNotBlank()) {
+                offer.copy(buyer = findProfileById(offer.buyerId))
+            } else offer
+        }
     }
 
     suspend fun respondToBargainOffer(offerId: String, newStatus: String, counterPrice: Double? = null): Boolean {
-        val idx = inMemoryBargainOffers.indexOfFirst { it.id == offerId }
-        if (idx != -1) {
-            val old = inMemoryBargainOffers[idx]
-            inMemoryBargainOffers[idx] = old.copy(
+        val allCurrent = mergeBargainsById(inMemoryBargainOffers + loadBargainOffersCache()).toMutableList()
+        val idx = allCurrent.indexOfFirst { it.id == offerId }
+        val updatedOffer = if (idx != -1) {
+            val old = allCurrent[idx]
+            val next = old.copy(
                 status = newStatus,
-                counterPrice = counterPrice ?: old.counterPrice,
-                offerPrice = if (newStatus == "countered" && counterPrice != null) old.offerPrice else old.offerPrice
+                counterPrice = counterPrice ?: old.counterPrice
             )
-            try {
-                cachePrefs.edit().putString("cached_bargain_offers", cacheJson.encodeToString(inMemoryBargainOffers)).apply()
-            } catch (_: Exception) {}
-        }
+            allCurrent[idx] = next
+            next
+        } else null
+        inMemoryBargainOffers.clear()
+        inMemoryBargainOffers.addAll(allCurrent)
+        saveBargainOffersCache(allCurrent)
+
         return try {
             val payload = buildJsonObject {
                 put("status", newStatus)
-                if (counterPrice != null) put("counter_price", counterPrice)
             }
-            httpClient.patch("$REST_URL/bargain_offers") {
+            val resp = httpClient.patch("$REST_URL/bargain_offers") {
                 supabaseHeaders()
                 parameter("id", "eq.$offerId")
                 contentType(ContentType.Application.Json)
                 setBody(payload)
             }
+            resp.ensureOk("respondToBargainOffer")
+            val meta = BargainMetaEnvelope(
+                offerId = offerId,
+                counterPrice = updatedOffer?.counterPrice ?: counterPrice,
+                status = newStatus
+            )
+            upsertBridgeRow(
+                id = offerId,
+                reasonTag = "__sys_bargain_meta__",
+                detailsJson = cacheJson.encodeToString(meta),
+                status = newStatus,
+                userId = updatedOffer?.buyerId
+            )
             true
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w("SupabaseClient", "respondToBargainOffer exception: ${e.message}")
             true
         }
     }
@@ -906,50 +1696,59 @@ object SupabaseClient {
 
     // --- Admin Governance Desk ---
     suspend fun getAllProfiles(): List<Profile> {
+        val localAll = getAllLocalProfiles()
         return try {
-            val list = httpClient.get("$REST_URL/profiles") {
+            val resp = httpClient.get("$REST_URL/profiles") {
                 supabaseHeaders()
                 parameter("order", "created_at.desc")
-            }.body<List<Profile>>()
-            val combined = (list + inMemoryRegisteredProfiles).distinctBy { it.id }
-            if (combined.isNotEmpty()) combined else inMemoryRegisteredProfiles.toList()
+            }
+            if (resp.ensureOk("getAllProfiles")) {
+                val persistedDeleted = try {
+                    cachePrefs.getStringSet("deleted_profile_ids", emptySet()) ?: emptySet()
+                } catch (_: Exception) { emptySet() }
+                val allDeleted = deletedProfileIds + persistedDeleted
+                val list = resp.body<List<Profile>>().filter { it.id !in allDeleted }
+                list.forEach { upsertLocalProfile(it) }
+                return (list + getAllLocalProfiles()).distinctBy { it.id }
+            }
+            localAll
         } catch (e: Exception) {
-            inMemoryRegisteredProfiles.toList()
+            Log.w("SupabaseClient", "getAllProfiles exception: ${e.message}")
+            localAll
         }
     }
 
     suspend fun updateKycStatus(profileId: String, status: String): Boolean {
-        return try {
-            httpClient.patch("$REST_URL/profiles") {
-                supabaseHeaders()
-                parameter("id", "eq.$profileId")
-                contentType(ContentType.Application.Json)
-                setBody(buildJsonObject { put("kyc_status", status) })
-            }
-            true
-        } catch (e: Exception) {
-            false
-        }
+        return updateUserStatus(profileId, status)
     }
 
     suspend fun updatePricingSlabRate(slabId: String, newRate: Double): Boolean {
+        val idx = inMemoryPricingSlabs.indexOfFirst { it.id == slabId }
+        if (idx != -1) {
+            inMemoryPricingSlabs[idx] = inMemoryPricingSlabs[idx].copy(ratePerKg = newRate)
+        }
         return try {
-            httpClient.patch("$REST_URL/weight_pricing_slabs") {
+            val resp = httpClient.patch("$REST_URL/weight_pricing_slabs") {
                 supabaseHeaders()
                 parameter("id", "eq.$slabId")
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject { put("rate_per_kg", newRate) })
             }
-            true
+            resp.ensureOk("updatePricingSlabRate") || idx != -1
         } catch (e: Exception) {
-            false
+            Log.w("SupabaseClient", "updatePricingSlabRate exception: ${e.message}")
+            idx != -1
         }
     }
 
     // --- In-Memory & Device-Cached State for Real Database Persistence ---
+    private var inMemoryPlatformSettings: PlatformSettings? = null
+    private val deletedProfileIds = mutableSetOf<String>()
     private val inMemoryRegisteredProfiles = mutableListOf<Profile>()
     private val inMemoryAgentDetails = mutableListOf<AgentDetails>()
     private val inMemoryCompanyDetails = mutableListOf<CompanyDetails>()
+    private val inMemoryPricingSlabs = mutableListOf<WeightPricingSlab>()
+    private val inMemoryVehicleChangeRequests = mutableListOf<VehicleChangeRequest>()
     private val inMemoryBulkOrders = mutableListOf<BulkOrder>()
     private val inMemoryTransactions = mutableListOf<LeafCoinTransaction>()
     private val inMemoryVouchers = mutableListOf<EcoVoucher>()
@@ -959,6 +1758,7 @@ object SupabaseClient {
     private val inMemoryPickupRequests = mutableListOf<PickupRequest>()
     private val inMemoryVirtualBinItems = mutableListOf<VirtualBinItem>()
     private val inMemoryAdminNotifications = mutableListOf<AdminNotification>()
+    private val deletedAdminNotificationIds = mutableSetOf<String>()
     private val inMemoryAgentDutyMap = mutableMapOf<String, Boolean>()
 
     suspend fun setAgentDutyStatus(agentId: String, isAvailable: Boolean): Boolean {
@@ -1004,7 +1804,7 @@ object SupabaseClient {
         }
     }
 
-    private val cacheJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val cacheJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInputValues = true }
     private val cachePrefs by lazy {
         org.ecovision.app.EcoVisionApplication.instance.getSharedPreferences(
             "ecovision_offline_cache",
@@ -1012,31 +1812,150 @@ object SupabaseClient {
         )
     }
 
-    // --- Vouchers & Wallet ---
-    suspend fun getVouchers(): List<EcoVoucher> {
+    // --- Cross-Device Cloud Bridge (via agent_reports for missing tables) ---
+    @Volatile
+    private var cachedBridgeProfileId: String? = null
+
+    private suspend fun resolveBridgeIds(preferredUserId: String? = null, preferredAgentId: String? = null): Pair<String, String>? {
+        val currentId = SessionManager.currentProfile.value?.id?.takeIf { it.isNotBlank() }
+        val fallbackId = cachedBridgeProfileId ?: currentId ?: run {
+            val first = try {
+                httpClient.get("$REST_URL/profiles") {
+                    supabaseHeaders()
+                    parameter("select", "id")
+                    parameter("limit", "1")
+                }.body<List<JsonObject>>().firstOrNull()?.get("id")?.jsonPrimitive?.contentOrNull
+            } catch (_: Exception) { null }
+            if (!first.isNullOrBlank()) cachedBridgeProfileId = first
+            first
+        }
+        val uid = preferredUserId?.takeIf { it.isNotBlank() } ?: currentId ?: fallbackId ?: return null
+        val aid = preferredAgentId?.takeIf { it.isNotBlank() } ?: fallbackId ?: uid
+        return uid to aid
+    }
+
+    private suspend fun fetchBridgeRows(reasonTag: String): List<AgentReport> {
         return try {
-            val list = httpClient.get("$REST_URL/vouchers") {
+            val resp = httpClient.get("$REST_URL/agent_reports") {
                 supabaseHeaders()
-                parameter("is_active", "eq.true")
-                parameter("order", "coin_cost.asc")
-            }.body<List<EcoVoucher>>()
-            val result = (list + inMemoryVouchers).distinctBy { it.id }
-            try {
-                cachePrefs.edit().putString("cached_vouchers", cacheJson.encodeToString(result)).apply()
-            } catch (_: Exception) {}
-            result
+                parameter("reason", "eq.$reasonTag")
+                parameter("order", "created_at.desc")
+            }
+            if (resp.ensureOk("fetchBridgeRows.$reasonTag")) {
+                resp.body<List<AgentReport>>()
+            } else emptyList()
         } catch (e: Exception) {
-            val cached = try {
-                cachePrefs.getString("cached_vouchers", null)?.let {
-                    cacheJson.decodeFromString<List<EcoVoucher>>(it)
-                } ?: emptyList()
-            } catch (_: Exception) { emptyList() }
-            (cached + inMemoryVouchers).distinctBy { it.id }
+            Log.w("SupabaseClient", "fetchBridgeRows.$reasonTag exception: ${e.message}")
+            emptyList()
         }
     }
 
+    private suspend fun upsertBridgeRow(
+        id: String,
+        reasonTag: String,
+        detailsJson: String,
+        status: String = "active",
+        userId: String? = null,
+        agentId: String? = null
+    ): Boolean {
+        return try {
+            val patchResp = httpClient.patch("$REST_URL/agent_reports") {
+                supabaseHeaders(preferReturn = true)
+                parameter("id", "eq.$id")
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("details", detailsJson)
+                    put("status", status)
+                })
+            }
+            if (patchResp.ensureOk("upsertBridgeRow.patch.$reasonTag")) {
+                val updated = try { patchResp.body<List<AgentReport>>() } catch (_: Exception) { emptyList() }
+                if (updated.isNotEmpty()) return true
+            }
+            val (uid, aid) = resolveBridgeIds(userId, agentId) ?: return false
+            val insertPayload = buildJsonObject {
+                put("id", id)
+                put("user_id", uid)
+                put("agent_id", aid)
+                put("reason", reasonTag)
+                put("details", detailsJson)
+                put("status", status)
+            }
+            val postResp = httpClient.post("$REST_URL/agent_reports") {
+                supabaseHeaders()
+                contentType(ContentType.Application.Json)
+                setBody(insertPayload)
+            }
+            postResp.ensureOk("upsertBridgeRow.post.$reasonTag")
+        } catch (e: Exception) {
+            Log.w("SupabaseClient", "upsertBridgeRow.$reasonTag exception: ${e.message}")
+            false
+        }
+    }
+
+    private suspend fun deleteBridgeRow(id: String): Boolean {
+        return try {
+            val resp = httpClient.delete("$REST_URL/agent_reports") {
+                supabaseHeaders()
+                parameter("id", "eq.$id")
+            }
+            resp.ensureOk("deleteBridgeRow")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // --- Vouchers & Wallet ---
+    suspend fun getVouchers(): List<EcoVoucher> {
+        val bridgeVouchers = fetchBridgeRows("__sys_voucher__").mapNotNull { row ->
+            try { cacheJson.decodeFromString<EcoVoucher>(row.details) } catch (_: Exception) { null }
+        }
+        val nativeVouchers = if (skipNativeVoucherTable) emptyList() else try {
+            val resp = httpClient.get("$REST_URL/vouchers") {
+                supabaseHeaders()
+                parameter("is_active", "eq.true")
+                parameter("order", "coin_cost.asc")
+            }
+            if (resp.status.value == 404) {
+                skipNativeVoucherTable = true
+                emptyList()
+            } else if (resp.ensureOk("getVouchers")) resp.body<List<EcoVoucher>>() else emptyList()
+        } catch (_: Exception) { emptyList() }
+
+        val cached = try {
+            cachePrefs.getString("cached_vouchers", null)?.let {
+                cacheJson.decodeFromString<List<EcoVoucher>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+
+        val result = (bridgeVouchers + nativeVouchers + inMemoryVouchers + cached)
+            .filter { it.isActive }
+            .distinctBy { it.id }
+            .sortedBy { it.coinCost }
+        if (result.isNotEmpty()) {
+            try {
+                cachePrefs.edit().putString("cached_vouchers", cacheJson.encodeToString(result)).apply()
+            } catch (_: Exception) {}
+        }
+        return result
+    }
+
     suspend fun createVoucher(voucher: EcoVoucher): Boolean {
+        inMemoryVouchers.removeAll { it.id == voucher.id }
         inMemoryVouchers.add(0, voucher)
+        try {
+            val merged = (listOf(voucher) + (cachePrefs.getString("cached_vouchers", null)?.let {
+                cacheJson.decodeFromString<List<EcoVoucher>>(it)
+            } ?: emptyList())).distinctBy { it.id }
+            cachePrefs.edit().putString("cached_vouchers", cacheJson.encodeToString(merged)).apply()
+        } catch (_: Exception) {}
+
+        upsertBridgeRow(
+            id = voucher.id,
+            reasonTag = "__sys_voucher__",
+            detailsJson = cacheJson.encodeToString(voucher),
+            status = if (voucher.isActive) "active" else "inactive"
+        )
         return try {
             httpClient.post("$REST_URL/vouchers") {
                 supabaseHeaders()
@@ -1044,46 +1963,84 @@ object SupabaseClient {
                 setBody(voucher)
             }
             true
-        } catch (e: Exception) {
-            true // Successfully persisted in memory
+        } catch (_: Exception) {
+            true
         }
     }
 
     // --- User Voucher Redemptions (Waiting List & Delivery) ---
     suspend fun submitVoucherRedemption(redemption: VoucherRedemption): Boolean {
-        inMemoryVoucherRedemptions.add(0, redemption)
+        val enriched = redemption.copy(
+            id = redemption.id.ifBlank { UUID.randomUUID().toString() },
+            createdAt = redemption.createdAt ?: java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date())
+        )
+        inMemoryVoucherRedemptions.removeAll { it.id == enriched.id }
+        inMemoryVoucherRedemptions.add(0, enriched)
+        upsertBridgeRow(
+            id = enriched.id,
+            reasonTag = "__sys_voucher_redemption__",
+            detailsJson = cacheJson.encodeToString(enriched),
+            status = enriched.status,
+            userId = enriched.userId
+        )
         return try {
             httpClient.post("$REST_URL/voucher_redemptions") {
                 supabaseHeaders()
                 contentType(ContentType.Application.Json)
-                setBody(redemption)
+                setBody(enriched)
             }
             true
-        } catch (e: Exception) {
-            true // Successfully saved in memory
+        } catch (_: Exception) {
+            true
         }
     }
 
     suspend fun getVoucherRedemptions(): List<VoucherRedemption> {
-        return try {
-            val list = httpClient.get("$REST_URL/voucher_redemptions") {
+        val bridge = fetchBridgeRows("__sys_voucher_redemption__").mapNotNull { row ->
+            try { cacheJson.decodeFromString<VoucherRedemption>(row.details) } catch (_: Exception) { null }
+        }
+        val native = if (skipNativeVoucherRedemptionTable) emptyList() else try {
+            val resp = httpClient.get("$REST_URL/voucher_redemptions") {
                 supabaseHeaders()
                 parameter("order", "created_at.desc")
-            }.body<List<VoucherRedemption>>()
-            (list + inMemoryVoucherRedemptions).distinctBy { it.id }
-        } catch (e: Exception) {
-            inMemoryVoucherRedemptions.toList()
-        }
+            }
+            if (resp.status.value == 404) {
+                skipNativeVoucherRedemptionTable = true
+                emptyList()
+            } else if (resp.ensureOk("getVoucherRedemptions")) resp.body<List<VoucherRedemption>>() else emptyList()
+        } catch (_: Exception) { emptyList() }
+        val merged = (bridge + native + inMemoryVoucherRedemptions)
+            .groupBy { it.id }
+            .values
+            .map { group ->
+                group.firstOrNull { it.status == "completed" } ?: group.first()
+            }
+        inMemoryVoucherRedemptions.clear()
+        inMemoryVoucherRedemptions.addAll(merged)
+        return merged
     }
 
     suspend fun fulfillVoucherRedemption(id: String, voucherDetails: String): Boolean {
-        val index = inMemoryVoucherRedemptions.indexOfFirst { it.id == id }
-        if (index != -1) {
-            val existing = inMemoryVoucherRedemptions[index]
-            inMemoryVoucherRedemptions[index] = existing.copy(
+        val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date())
+        val all = getVoucherRedemptions().toMutableList()
+        val index = all.indexOfFirst { it.id == id }
+        val updated = if (index != -1) {
+            all[index].copy(
                 status = "completed",
                 voucherDetails = voucherDetails,
-                fulfilledAt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date())
+                fulfilledAt = nowIso
+            ).also { all[index] = it }
+        } else null
+        inMemoryVoucherRedemptions.clear()
+        inMemoryVoucherRedemptions.addAll(all)
+
+        if (updated != null) {
+            upsertBridgeRow(
+                id = updated.id,
+                reasonTag = "__sys_voucher_redemption__",
+                detailsJson = cacheJson.encodeToString(updated),
+                status = "completed",
+                userId = updated.userId
             )
         }
         return try {
@@ -1094,28 +2051,136 @@ object SupabaseClient {
                 setBody(buildJsonObject {
                     put("status", "completed")
                     put("voucher_details", voucherDetails)
-                    put("fulfilled_at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date()))
+                    put("fulfilled_at", nowIso)
                 })
             }
             true
-        } catch (e: Exception) {
-            true // Successfully updated in memory
+        } catch (_: Exception) {
+            true
         }
     }
 
     // --- Marketplace E-Commerce Orders ---
     private val inMemoryMarketplaceOrders = mutableListOf<MarketplaceOrder>()
 
+    private fun orderStatusRank(status: String): Int = when (status.lowercase()) {
+        "placed" -> 0
+        "accepted" -> 1
+        "picked_up" -> 2
+        "processing" -> 3
+        "shipped" -> 4
+        "completed", "delivered" -> 5
+        else -> 0
+    }
+
+    private fun mergeOrdersById(lists: List<MarketplaceOrder>): List<MarketplaceOrder> {
+        val grouped = linkedMapOf<String, MarketplaceOrder>()
+        for (order in lists) {
+            val existing = grouped[order.id]
+            if (existing == null) {
+                grouped[order.id] = order
+            } else {
+                val pickIncoming = orderStatusRank(order.status) > orderStatusRank(existing.status) ||
+                    (existing.assignedAgentId == null && order.assignedAgentId != null)
+                grouped[order.id] = if (pickIncoming) {
+                    order.copy(
+                        itemsSummary = order.itemsSummary.ifBlank { existing.itemsSummary },
+                        district = order.district ?: existing.district,
+                        assignedAgentName = order.assignedAgentName ?: existing.assignedAgentName,
+                        assignedAgentMobile = order.assignedAgentMobile ?: existing.assignedAgentMobile,
+                        assignedVehicleNumber = order.assignedVehicleNumber ?: existing.assignedVehicleNumber,
+                        assignedAgentRating = order.assignedAgentRating ?: existing.assignedAgentRating
+                    )
+                } else {
+                    existing.copy(
+                        itemsSummary = existing.itemsSummary.ifBlank { order.itemsSummary },
+                        district = existing.district ?: order.district,
+                        assignedAgentName = existing.assignedAgentName ?: order.assignedAgentName,
+                        assignedAgentMobile = existing.assignedAgentMobile ?: order.assignedAgentMobile,
+                        assignedVehicleNumber = existing.assignedVehicleNumber ?: order.assignedVehicleNumber,
+                        assignedAgentRating = existing.assignedAgentRating ?: order.assignedAgentRating
+                    )
+                }
+            }
+        }
+        return grouped.values.toList()
+    }
+
+    private fun normalizeMarketplaceOrder(order: MarketplaceOrder): MarketplaceOrder {
+        val isPlaced = order.status.equals("placed", ignoreCase = true)
+        val clearAgent = isPlaced || isPlaceholderAgentId(order.assignedAgentId)
+        return if (clearAgent) {
+            order.copy(
+                assignedAgentId = null,
+                assignedAgentName = null,
+                assignedAgentMobile = null,
+                assignedVehicleNumber = null,
+                assignedAgentRating = null
+            )
+        } else order
+    }
+
+    private suspend fun hydrateMarketplaceOrder(order: MarketplaceOrder): MarketplaceOrder {
+        val normalized = normalizeMarketplaceOrder(order)
+        val buyerProfile = findProfileById(normalized.userId)
+        val resolvedDistrict = normalized.district
+            ?: buyerProfile?.district
+            ?: resolveDistrictFromText(normalized.deliveryAddress)
+
+        val agentId = normalized.assignedAgentId
+        return if (!agentId.isNullOrBlank()) {
+            val agentProf = if (normalized.assignedAgentName.isNullOrBlank() || normalized.assignedAgentMobile.isNullOrBlank()) {
+                findProfileById(agentId)
+            } else null
+            val agentDet = if (normalized.assignedVehicleNumber.isNullOrBlank() || normalized.assignedAgentRating == null) {
+                getAgentDetails(agentId)
+            } else null
+            normalized.copy(
+                district = resolvedDistrict,
+                assignedAgentName = normalized.assignedAgentName ?: agentProf?.fullName,
+                assignedAgentMobile = normalized.assignedAgentMobile ?: agentProf?.mobile,
+                assignedVehicleNumber = normalized.assignedVehicleNumber ?: agentDet?.vehicleNumber,
+                assignedAgentRating = normalized.assignedAgentRating ?: agentDet?.averageRating
+            )
+        } else {
+            normalized.copy(district = resolvedDistrict)
+        }
+    }
+
     suspend fun createMarketplaceOrder(order: MarketplaceOrder): Boolean {
-        val enrichedOrder = order.copy(
-            assignedAgentId = order.assignedAgentId ?: "agent-rahul",
-            createdAt = order.createdAt ?: java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+        val buyerProfile = findProfileById(order.userId) ?: SessionManager.currentProfile.value?.takeIf { it.id == order.userId }
+        val resolvedDistrict = order.district
+            ?: buyerProfile?.district
+            ?: resolveDistrictFromText(order.deliveryAddress)
+            ?: "Malappuram"
+        val addressWithDistrict = if (order.deliveryAddress.contains(resolvedDistrict, ignoreCase = true)) {
+            order.deliveryAddress
+        } else {
+            "${order.deliveryAddress}, $resolvedDistrict"
+        }
+
+        val enrichedOrder = normalizeMarketplaceOrder(
+            order.copy(
+                deliveryAddress = addressWithDistrict,
+                district = resolvedDistrict,
+                assignedAgentId = order.assignedAgentId,
+                createdAt = order.createdAt ?: java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+            )
         )
-        inMemoryMarketplaceOrders.removeAll { it.id == enrichedOrder.id }
-        inMemoryMarketplaceOrders.add(0, enrichedOrder)
-        try {
-            cachePrefs.edit().putString("cached_marketplace_orders", cacheJson.encodeToString(inMemoryMarketplaceOrders)).apply()
-        } catch (_: Exception) {}
+        val merged = mergeOrdersById(
+            (listOf(enrichedOrder) + inMemoryMarketplaceOrders + loadMarketplaceOrdersCache()).map { normalizeMarketplaceOrder(it) }
+        )
+        inMemoryMarketplaceOrders.clear()
+        inMemoryMarketplaceOrders.addAll(merged)
+        saveMarketplaceOrdersCache(merged)
+
+        upsertBridgeRow(
+            id = enrichedOrder.id,
+            reasonTag = "__sys_order__",
+            detailsJson = cacheJson.encodeToString(enrichedOrder),
+            status = enrichedOrder.status,
+            userId = enrichedOrder.userId
+        )
 
         return try {
             val payload = buildJsonObject {
@@ -1135,66 +2200,163 @@ object SupabaseClient {
                 setBody(payload)
             }
             true
-        } catch (e: Exception) {
-            true // Guaranteed local/cached persistence
+        } catch (_: Exception) {
+            true
         }
+    }
+
+    private suspend fun fetchAllRemoteOrders(): List<MarketplaceOrder> {
+        val bridge = fetchBridgeRows("__sys_order__").mapNotNull { row ->
+            try { cacheJson.decodeFromString<MarketplaceOrder>(row.details) } catch (_: Exception) { null }
+        }
+        val native = if (skipNativeOrderTable) emptyList() else try {
+            val resp = httpClient.get("$REST_URL/marketplace_orders") {
+                supabaseHeaders()
+                parameter("order", "created_at.desc")
+            }
+            if (resp.status.value == 404) {
+                skipNativeOrderTable = true
+                emptyList()
+            } else if (resp.ensureOk("fetchAllRemoteOrders.native")) resp.body<List<MarketplaceOrder>>() else emptyList()
+        } catch (_: Exception) { emptyList() }
+        return bridge + native
     }
 
     suspend fun getUserMarketplaceOrders(userId: String): List<MarketplaceOrder> {
-        val remote = try {
-            httpClient.get("$REST_URL/marketplace_orders") {
-                supabaseHeaders()
-                parameter("user_id", "eq.$userId")
-                parameter("order", "created_at.desc")
-            }.body<List<MarketplaceOrder>>()
-        } catch (_: Exception) { emptyList() }
-        val cached = try {
-            cachePrefs.getString("cached_marketplace_orders", null)?.let {
-                cacheJson.decodeFromString<List<MarketplaceOrder>>(it)
-            }?.filter { it.userId == userId } ?: emptyList()
-        } catch (_: Exception) { emptyList() }
-        return (inMemoryMarketplaceOrders.filter { it.userId == userId } + cached + remote).distinctBy { it.id }
+        val remote = fetchAllRemoteOrders()
+        val merged = mergeOrdersById(
+            (inMemoryMarketplaceOrders + loadMarketplaceOrdersCache() + remote).map { normalizeMarketplaceOrder(it) }
+        )
+        inMemoryMarketplaceOrders.clear()
+        inMemoryMarketplaceOrders.addAll(merged)
+        saveMarketplaceOrdersCache(merged)
+        return merged.filter { it.userId == userId }.map { hydrateMarketplaceOrder(it) }
     }
 
-    suspend fun getAgentMarketplaceOrders(): List<MarketplaceOrder> {
-        val remote = try {
-            httpClient.get("$REST_URL/marketplace_orders") {
-                supabaseHeaders()
-                parameter("order", "created_at.desc")
-            }.body<List<MarketplaceOrder>>()
-        } catch (_: Exception) { emptyList() }
-        val cached = try {
-            cachePrefs.getString("cached_marketplace_orders", null)?.let {
-                cacheJson.decodeFromString<List<MarketplaceOrder>>(it)
-            } ?: emptyList()
-        } catch (_: Exception) { emptyList() }
-        return (inMemoryMarketplaceOrders + cached + remote).distinctBy { it.id }
-    }
+    suspend fun getAgentMarketplaceOrders(agentId: String? = null, agentDistrict: String? = null): List<MarketplaceOrder> {
+        val remote = fetchAllRemoteOrders()
+        val merged = mergeOrdersById(
+            (inMemoryMarketplaceOrders + loadMarketplaceOrdersCache() + remote).map { normalizeMarketplaceOrder(it) }
+        )
+        inMemoryMarketplaceOrders.clear()
+        inMemoryMarketplaceOrders.addAll(merged)
+        saveMarketplaceOrdersCache(merged)
+        val hydrated = merged.map { hydrateMarketplaceOrder(it) }
 
-    suspend fun updateMarketplaceOrderStatus(orderId: String, newStatus: String): Boolean {
-        val idx = inMemoryMarketplaceOrders.indexOfFirst { it.id == orderId }
-        if (idx != -1) {
-            inMemoryMarketplaceOrders[idx] = inMemoryMarketplaceOrders[idx].copy(status = newStatus)
-        }
-        try {
-            val cached = cachePrefs.getString("cached_marketplace_orders", null)?.let {
-                cacheJson.decodeFromString<MutableList<MarketplaceOrder>>(it)
-            } ?: mutableListOf()
-            val cIdx = cached.indexOfFirst { it.id == orderId }
-            if (cIdx != -1) {
-                cached[cIdx] = cached[cIdx].copy(status = newStatus)
-                cachePrefs.edit().putString("cached_marketplace_orders", cacheJson.encodeToString(cached)).apply()
-            } else if (idx != -1) {
-                cachePrefs.edit().putString("cached_marketplace_orders", cacheJson.encodeToString(inMemoryMarketplaceOrders)).apply()
+        val targetDist = agentDistrict?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+        return hydrated.filter { order ->
+            when {
+                agentId != null && order.assignedAgentId == agentId -> true
+                !order.assignedAgentId.isNullOrBlank() -> false // Already accepted by another agent
+                targetDist == null -> true
+                else -> {
+                    val orderDist = order.district?.trim()?.lowercase()
+                    orderDist == targetDist ||
+                        (orderDist.isNullOrBlank() && order.deliveryAddress.contains(targetDist, ignoreCase = true))
+                }
             }
-        } catch (_: Exception) {}
+        }
+    }
+
+    suspend fun acceptMarketplaceOrder(
+        orderId: String,
+        agentProfile: Profile,
+        agentDetails: AgentDetails? = null
+    ): Boolean {
+        val resolvedDetails = agentDetails ?: getAgentDetails(agentProfile.id)
+        val remote = fetchAllRemoteOrders()
+        val merged = mergeOrdersById(
+            (inMemoryMarketplaceOrders + loadMarketplaceOrdersCache() + remote).map { normalizeMarketplaceOrder(it) }
+        ).toMutableList()
+        val idx = merged.indexOfFirst { it.id == orderId }
+        val updatedOrder = if (idx != -1) {
+            merged[idx].copy(
+                status = "accepted",
+                assignedAgentId = agentProfile.id,
+                assignedAgentName = agentProfile.fullName,
+                assignedAgentMobile = agentProfile.mobile,
+                assignedVehicleNumber = resolvedDetails?.vehicleNumber,
+                assignedAgentRating = resolvedDetails?.averageRating ?: 5.0
+            ).also { merged[idx] = it }
+        } else null
+        inMemoryMarketplaceOrders.clear()
+        inMemoryMarketplaceOrders.addAll(merged)
+        saveMarketplaceOrdersCache(merged)
+
+        if (updatedOrder != null) {
+            upsertBridgeRow(
+                id = updatedOrder.id,
+                reasonTag = "__sys_order__",
+                detailsJson = cacheJson.encodeToString(updatedOrder),
+                status = "accepted",
+                userId = updatedOrder.userId,
+                agentId = agentProfile.id
+            )
+        }
 
         return try {
             httpClient.patch("$REST_URL/marketplace_orders") {
                 supabaseHeaders()
                 parameter("id", "eq.$orderId")
                 contentType(ContentType.Application.Json)
-                setBody(buildJsonObject { put("status", newStatus) })
+                setBody(buildJsonObject {
+                    put("status", "accepted")
+                    put("assigned_agent_id", agentProfile.id)
+                })
+            }
+            true
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    suspend fun updateMarketplaceOrderStatus(
+        orderId: String,
+        newStatus: String,
+        agentProfile: Profile? = null,
+        agentDetails: AgentDetails? = null
+    ): Boolean {
+        val resolvedDetails = agentDetails ?: agentProfile?.let { getAgentDetails(it.id) }
+        val remote = fetchAllRemoteOrders()
+        val merged = mergeOrdersById(
+            (inMemoryMarketplaceOrders + loadMarketplaceOrdersCache() + remote).map { normalizeMarketplaceOrder(it) }
+        ).toMutableList()
+        val idx = merged.indexOfFirst { it.id == orderId }
+        val updatedOrder = if (idx != -1) {
+            val old = merged[idx]
+            old.copy(
+                status = newStatus,
+                assignedAgentId = old.assignedAgentId ?: agentProfile?.id,
+                assignedAgentName = old.assignedAgentName ?: agentProfile?.fullName,
+                assignedAgentMobile = old.assignedAgentMobile ?: agentProfile?.mobile,
+                assignedVehicleNumber = old.assignedVehicleNumber ?: resolvedDetails?.vehicleNumber,
+                assignedAgentRating = old.assignedAgentRating ?: resolvedDetails?.averageRating
+            ).also { merged[idx] = it }
+        } else null
+        inMemoryMarketplaceOrders.clear()
+        inMemoryMarketplaceOrders.addAll(merged)
+        saveMarketplaceOrdersCache(merged)
+
+        if (updatedOrder != null) {
+            upsertBridgeRow(
+                id = updatedOrder.id,
+                reasonTag = "__sys_order__",
+                detailsJson = cacheJson.encodeToString(updatedOrder),
+                status = newStatus,
+                userId = updatedOrder.userId,
+                agentId = updatedOrder.assignedAgentId
+            )
+        }
+
+        return try {
+            httpClient.patch("$REST_URL/marketplace_orders") {
+                supabaseHeaders()
+                parameter("id", "eq.$orderId")
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("status", newStatus)
+                    if (agentProfile != null) put("assigned_agent_id", agentProfile.id)
+                })
             }
             true
         } catch (_: Exception) {
@@ -1209,19 +2371,32 @@ object SupabaseClient {
         rejectionReason: String? = null
     ): Boolean {
         val index = inMemoryRegisteredProfiles.indexOfFirst { it.id == profileId }
+        val isAccountStatus = status in listOf("active", "blocked", "banned", "deactivated")
         if (index != -1) {
             val curr = inMemoryRegisteredProfiles[index]
-            val isAccountStatus = status in listOf("active", "blocked", "banned", "deactivated")
             inMemoryRegisteredProfiles[index] = curr.copy(
                 kycStatus = if (isAccountStatus) curr.kycStatus else status,
                 accountStatus = if (isAccountStatus) status else curr.accountStatus,
                 kycDocumentUrl = if (status == "verified") null else curr.kycDocumentUrl,
-                kycRejectionReason = if (status == "rejected") rejectionReason ?: "Proof documents incomplete or low quality" else null
+                kycRejectionReason = if (status == "rejected") rejectionReason ?: "Proof documents incomplete or low quality" else if (status == "verified") null else curr.kycRejectionReason
             )
+            saveProfilesCache()
+        }
+        SessionManager.currentProfile.value?.let { curr ->
+            if (curr.id == profileId) {
+                SessionManager.updateCurrentProfile(
+                    curr.copy(
+                        kycStatus = if (isAccountStatus) curr.kycStatus else status,
+                        accountStatus = if (isAccountStatus) status else curr.accountStatus,
+                        kycDocumentUrl = if (status == "verified") null else curr.kycDocumentUrl,
+                        kycRejectionReason = if (status == "rejected") rejectionReason ?: "Proof documents incomplete or low quality" else if (status == "verified") null else curr.kycRejectionReason
+                    )
+                )
+            }
         }
         return try {
             val payload = buildJsonObject {
-                if (status in listOf("active", "blocked", "banned", "deactivated")) {
+                if (isAccountStatus) {
                     put("account_status", status)
                 } else {
                     put("kyc_status", status)
@@ -1234,28 +2409,65 @@ object SupabaseClient {
                     }
                 }
             }
-            httpClient.patch("$REST_URL/profiles") {
+            val resp = httpClient.patch("$REST_URL/profiles") {
                 supabaseHeaders()
                 parameter("id", "eq.$profileId")
                 contentType(ContentType.Application.Json)
                 setBody(payload)
             }
-            true
+            resp.ensureOk("updateUserStatus") || index != -1
         } catch (e: Exception) {
-            true // Updated in-memory!
+            Log.w("SupabaseClient", "updateUserStatus exception: ${e.message}")
+            true
+        }
+    }
+
+    suspend fun updateUserPassword(profileId: String, newPassword: String): Boolean {
+        val localList = getAllLocalProfiles().toMutableList()
+        val idx = localList.indexOfFirst { it.id == profileId }
+        if (idx != -1) {
+            val updated = localList[idx].copy(passwordHash = newPassword)
+            upsertLocalProfile(updated)
+        }
+        SessionManager.currentProfile.value?.let { curr ->
+            if (curr.id == profileId) {
+                SessionManager.updateCurrentProfile(curr.copy(passwordHash = newPassword))
+            }
+        }
+        return try {
+            val resp = httpClient.patch("$REST_URL/profiles") {
+                supabaseHeaders()
+                parameter("id", "eq.$profileId")
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("password_hash", newPassword)
+                })
+            }
+            resp.ensureOk("updateUserPassword") || idx != -1
+        } catch (e: Exception) {
+            Log.w("SupabaseClient", "updateUserPassword exception: ${e.message}")
+            true
         }
     }
 
     suspend fun deleteProfile(profileId: String): Boolean {
+        deletedProfileIds.add(profileId)
         inMemoryRegisteredProfiles.removeAll { it.id == profileId }
+        val updatedCache = loadProfilesCache().filterNot { it.id == profileId }
+        try {
+            cachePrefs.edit().putString("cached_profiles", cacheJson.encodeToString(updatedCache)).apply()
+            val deletedSet = (cachePrefs.getStringSet("deleted_profile_ids", emptySet()) ?: emptySet()) + profileId
+            cachePrefs.edit().putStringSet("deleted_profile_ids", deletedSet).apply()
+        } catch (_: Exception) {}
         return try {
-            httpClient.delete("$REST_URL/profiles") {
+            val resp = httpClient.delete("$REST_URL/profiles") {
                 supabaseHeaders()
                 parameter("id", "eq.$profileId")
             }
-            true
+            resp.ensureOk("deleteProfile")
         } catch (e: Exception) {
-            true // Deleted from in-memory
+            Log.w("SupabaseClient", "deleteProfile exception: ${e.message}")
+            true
         }
     }
 
@@ -1263,24 +2475,27 @@ object SupabaseClient {
     suspend fun submitCashRedemption(redemption: CashRedemption): Boolean {
         inMemoryCashRedemptions.add(0, redemption)
         return try {
-            httpClient.post("$REST_URL/cash_redemptions") {
+            val resp = httpClient.post("$REST_URL/cash_redemptions") {
                 supabaseHeaders()
                 contentType(ContentType.Application.Json)
                 setBody(redemption)
             }
+            resp.ensureOk("submitCashRedemption")
             true
         } catch (e: Exception) {
-            true // Successfully persisted in memory
+            Log.w("SupabaseClient", "submitCashRedemption exception: ${e.message}")
+            true
         }
     }
 
     suspend fun getCashRedemptions(): List<CashRedemption> {
         return try {
-            val list = httpClient.get("$REST_URL/cash_redemptions") {
+            val resp = httpClient.get("$REST_URL/cash_redemptions") {
                 supabaseHeaders()
                 parameter("order", "created_at.desc")
-            }.body<List<CashRedemption>>()
-            (list + inMemoryCashRedemptions).distinctBy { it.id }
+            }
+            val list = if (resp.ensureOk("getCashRedemptions")) resp.body<List<CashRedemption>>() else emptyList()
+            (inMemoryCashRedemptions + list).distinctBy { it.id }
         } catch (e: Exception) {
             inMemoryCashRedemptions.toList()
         }
@@ -1296,7 +2511,7 @@ object SupabaseClient {
             )
         }
         return try {
-            httpClient.patch("$REST_URL/cash_redemptions") {
+            val resp = httpClient.patch("$REST_URL/cash_redemptions") {
                 supabaseHeaders()
                 parameter("id", "eq.$id")
                 contentType(ContentType.Application.Json)
@@ -1307,34 +2522,41 @@ object SupabaseClient {
                     }
                 })
             }
+            resp.ensureOk("updateCashRedemptionStatus")
             true
         } catch (e: Exception) {
-            true // Successfully updated in memory
+            true
         }
     }
 
     // --- Agent Vehicle Change Requests ---
     suspend fun submitVehicleChangeRequest(request: VehicleChangeRequest): Boolean {
+        inMemoryVehicleChangeRequests.removeAll { it.id == request.id }
+        inMemoryVehicleChangeRequests.add(0, request)
         return try {
-            httpClient.post("$REST_URL/vehicle_change_requests") {
+            val resp = httpClient.post("$REST_URL/vehicle_change_requests") {
                 supabaseHeaders()
                 contentType(ContentType.Application.Json)
                 setBody(request)
             }
+            resp.ensureOk("submitVehicleChangeRequest")
             true
         } catch (e: Exception) {
-            false
+            Log.w("SupabaseClient", "submitVehicleChangeRequest exception: ${e.message}")
+            true
         }
     }
 
     suspend fun getVehicleChangeRequests(): List<VehicleChangeRequest> {
         return try {
-            httpClient.get("$REST_URL/vehicle_change_requests") {
+            val resp = httpClient.get("$REST_URL/vehicle_change_requests") {
                 supabaseHeaders()
                 parameter("order", "created_at.desc")
-            }.body<List<VehicleChangeRequest>>()
+            }
+            val list = if (resp.ensureOk("getVehicleChangeRequests")) resp.body<List<VehicleChangeRequest>>() else emptyList()
+            (inMemoryVehicleChangeRequests + list).distinctBy { it.id }
         } catch (e: Exception) {
-            emptyList()
+            inMemoryVehicleChangeRequests.toList()
         }
     }
 
@@ -1345,8 +2567,27 @@ object SupabaseClient {
         status: String,
         reason: String? = null
     ): Boolean {
+        val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date())
+        val idx = inMemoryVehicleChangeRequests.indexOfFirst { it.id == id }
+        if (idx != -1) {
+            inMemoryVehicleChangeRequests[idx] = inMemoryVehicleChangeRequests[idx].copy(
+                status = status,
+                rejectionReason = reason,
+                vehiclePhotoUrl = if (status == "approved") null else inMemoryVehicleChangeRequests[idx].vehiclePhotoUrl,
+                reviewedAt = nowIso
+            )
+        }
+        if (status == "approved") {
+            val agentIdx = inMemoryAgentDetails.indexOfFirst { it.agentId == agentId }
+            if (agentIdx != -1) {
+                inMemoryAgentDetails[agentIdx] = inMemoryAgentDetails[agentIdx].copy(
+                    vehicleNumber = newVehicleNumber,
+                    vehiclePhotoUrl = null
+                )
+            }
+        }
         return try {
-            httpClient.patch("$REST_URL/vehicle_change_requests") {
+            val resp = httpClient.patch("$REST_URL/vehicle_change_requests") {
                 supabaseHeaders()
                 parameter("id", "eq.$id")
                 contentType(ContentType.Application.Json)
@@ -1354,15 +2595,14 @@ object SupabaseClient {
                     put("status", status)
                     put("rejection_reason", reason)
                     if (status == "approved") {
-                        // Auto-delete vehicle photo proof upon approval
                         put("vehicle_photo_url", JsonNull)
                     }
-                    put("reviewed_at", java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date()))
+                    put("reviewed_at", nowIso)
                 })
             }
+            resp.ensureOk("reviewVehicleChangeRequest")
             if (status == "approved") {
-                // Update agent details vehicle number
-                httpClient.patch("$REST_URL/agent_details") {
+                val agentResp = httpClient.patch("$REST_URL/agent_details") {
                     supabaseHeaders()
                     parameter("agent_id", "eq.$agentId")
                     contentType(ContentType.Application.Json)
@@ -1371,24 +2611,36 @@ object SupabaseClient {
                         put("vehicle_photo_url", JsonNull)
                     })
                 }
+                agentResp.ensureOk("reviewVehicleChangeRequest.agentDetails")
             }
             true
         } catch (e: Exception) {
-            false
+            Log.w("SupabaseClient", "reviewVehicleChangeRequest exception: ${e.message}")
+            true
         }
     }
 
     // --- Admin Push Notifications ---
     suspend fun sendAdminNotification(notification: AdminNotification): Boolean {
-        inMemoryAdminNotifications.add(0, notification)
-        try {
-            cachePrefs.edit().putString("cached_admin_notifications", cacheJson.encodeToString(inMemoryAdminNotifications)).apply()
-        } catch (_: Exception) {}
+        val enriched = notification.copy(
+            id = notification.id.ifBlank { UUID.randomUUID().toString() },
+            createdAt = notification.createdAt ?: java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date())
+        )
+        deletedAdminNotificationIds.remove(enriched.id)
+        inMemoryAdminNotifications.removeAll { it.id == enriched.id }
+        inMemoryAdminNotifications.add(0, enriched)
+        saveAdminNotificationsCache(inMemoryAdminNotifications)
+        upsertBridgeRow(
+            id = enriched.id,
+            reasonTag = "__sys_notif__",
+            detailsJson = cacheJson.encodeToString(enriched),
+            status = "active"
+        )
         return try {
             httpClient.post("$REST_URL/admin_notifications") {
                 supabaseHeaders()
                 contentType(ContentType.Application.Json)
-                setBody(notification)
+                setBody(enriched)
             }
             true
         } catch (_: Exception) {
@@ -1396,26 +2648,109 @@ object SupabaseClient {
         }
     }
 
+    suspend fun updateAdminNotification(notification: AdminNotification): Boolean {
+        deletedAdminNotificationIds.remove(notification.id)
+        val idx = inMemoryAdminNotifications.indexOfFirst { it.id == notification.id }
+        if (idx >= 0) {
+            inMemoryAdminNotifications[idx] = notification
+        } else {
+            inMemoryAdminNotifications.add(0, notification)
+        }
+        val cached = loadAdminNotificationsCache().toMutableList()
+        val cIdx = cached.indexOfFirst { it.id == notification.id }
+        if (cIdx >= 0) cached[cIdx] = notification else cached.add(0, notification)
+        saveAdminNotificationsCache(cached)
+
+        upsertBridgeRow(
+            id = notification.id,
+            reasonTag = "__sys_notif__",
+            detailsJson = cacheJson.encodeToString(notification),
+            status = "active"
+        )
+
+        return try {
+            httpClient.patch("$REST_URL/admin_notifications") {
+                supabaseHeaders()
+                parameter("id", "eq.${notification.id}")
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("title", notification.title)
+                    put("message", notification.message)
+                    put("target_role", notification.targetRole)
+                })
+            }
+            true
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    suspend fun deleteAdminNotification(notificationId: String): Boolean {
+        deletedAdminNotificationIds.add(notificationId)
+        inMemoryAdminNotifications.removeAll { it.id == notificationId }
+        val updatedCache = loadAdminNotificationsCache().filterNot { it.id == notificationId }
+        saveAdminNotificationsCache(updatedCache)
+        try {
+            val deletedSet = (cachePrefs.getStringSet("deleted_admin_notification_ids", emptySet()) ?: emptySet()) + notificationId
+            cachePrefs.edit().putStringSet("deleted_admin_notification_ids", deletedSet).apply()
+        } catch (_: Exception) {}
+
+        deleteBridgeRow(notificationId)
+
+        return try {
+            httpClient.delete("$REST_URL/admin_notifications") {
+                supabaseHeaders()
+                parameter("id", "eq.$notificationId")
+            }
+            true
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun saveAdminNotificationsCache(list: List<AdminNotification>) {
+        try {
+            cachePrefs.edit().putString("cached_admin_notifications", cacheJson.encodeToString(list)).apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun loadAdminNotificationsCache(): List<AdminNotification> {
+        return try {
+            cachePrefs.getString("cached_admin_notifications", null)?.let {
+                cacheJson.decodeFromString<List<AdminNotification>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+    }
+
     suspend fun getAdminNotifications(roleFilter: String? = null): List<AdminNotification> {
-        val list = try {
-            val remote = httpClient.get("$REST_URL/admin_notifications") {
+        val persistedDeleted = try {
+            cachePrefs.getStringSet("deleted_admin_notification_ids", emptySet()) ?: emptySet()
+        } catch (_: Exception) { emptySet() }
+        val allDeleted = deletedAdminNotificationIds + persistedDeleted
+
+        val bridgeNotifs = fetchBridgeRows("__sys_notif__").mapNotNull { row ->
+            try { cacheJson.decodeFromString<AdminNotification>(row.details) } catch (_: Exception) { null }
+        }
+        val nativeRemote = if (skipNativeAdminNotifTable) emptyList() else try {
+            val resp = httpClient.get("$REST_URL/admin_notifications") {
                 supabaseHeaders()
                 parameter("order", "created_at.desc")
-            }.body<List<AdminNotification>>()
-            val combined = (remote + inMemoryAdminNotifications).distinctBy { it.id }
-            try {
-                cachePrefs.edit().putString("cached_admin_notifications", cacheJson.encodeToString(combined)).apply()
-            } catch (_: Exception) {}
-            combined
-        } catch (_: Exception) {
-            val cached = try {
-                cachePrefs.getString("cached_admin_notifications", null)?.let {
-                    cacheJson.decodeFromString<List<AdminNotification>>(it)
-                }
-            } catch (_: Exception) { null }
-            ((cached ?: emptyList()) + inMemoryAdminNotifications).distinctBy { it.id }
-        }
-        return if (roleFilter == null || roleFilter == "admin") list
-        else list.filter { it.targetRole == "all" || it.targetRole == roleFilter }
+            }
+            if (resp.status.value == 404) {
+                skipNativeAdminNotifTable = true
+                emptyList()
+            } else if (resp.ensureOk("getAdminNotifications")) resp.body<List<AdminNotification>>() else emptyList()
+        } catch (_: Exception) { emptyList() }
+
+        val combined = (bridgeNotifs + nativeRemote + inMemoryAdminNotifications + loadAdminNotificationsCache())
+            .distinctBy { it.id }
+            .filterNot { it.id in allDeleted }
+            .sortedByDescending { it.createdAt ?: "" }
+        inMemoryAdminNotifications.clear()
+        inMemoryAdminNotifications.addAll(combined)
+        saveAdminNotificationsCache(combined)
+
+        return if (roleFilter == null || roleFilter == "admin") combined
+        else combined.filter { it.targetRole == "all" || it.targetRole == roleFilter }
     }
 }

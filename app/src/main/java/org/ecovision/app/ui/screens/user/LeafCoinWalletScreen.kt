@@ -3,10 +3,7 @@ package org.ecovision.app.ui.screens.user
 import android.content.ClipData
 import android.content.ClipboardManager as AndroidClipboardManager
 import android.content.Context
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -18,23 +15,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import org.ecovision.app.data.*
 import org.ecovision.app.theme.*
-import org.ecovision.app.ui.components.EcoButton
-import org.ecovision.app.ui.components.EcoCoinIcon
-import org.ecovision.app.ui.components.GlassCard
-import org.ecovision.app.ui.components.StatusBadge
-import org.ecovision.app.ui.components.FlippableVoucherCard
-import org.ecovision.app.ui.components.LiquidGlassCard
+import org.ecovision.app.ui.components.*
 import java.util.Locale
 import java.util.UUID
 
@@ -48,6 +37,7 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
     var availableVouchers by remember { mutableStateOf<List<EcoVoucher>>(emptyList()) }
     var myVoucherRedemptions by remember { mutableStateOf<List<VoucherRedemption>>(emptyList()) }
     var cashRedemptions by remember { mutableStateOf<List<CashRedemption>>(emptyList()) }
+    var isLoadingVouchers by remember { mutableStateOf(true) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var selectedVoucherForRedeem by remember { mutableStateOf<EcoVoucher?>(null) }
 
@@ -59,12 +49,29 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
     var isSubmittingCashRedeem by remember { mutableStateOf(false) }
 
     val userCoins = profile?.leafCoins ?: 0
-    val isOnline = remember(context) { DeviceLocationHelper.isNetworkAvailable(context) }
+    val animatedCoins by animateIntAsState(
+        targetValue = userCoins,
+        animationSpec = tween(750, easing = FastOutSlowInEasing),
+        label = "wallet_coins_count"
+    )
+    val coinFloatTransition = rememberInfiniteTransition(label = "coin_float")
+    val coinFloatY by coinFloatTransition.animateFloat(
+        initialValue = -2f,
+        targetValue = 2f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "coin_float_y"
+    )
+
+    val isOnline = DeviceLocationHelper.isNetworkAvailable(context)
     val cashEquivalent = userCoins / 10.0
 
     fun refresh() {
         if (profile != null) {
             scope.launch {
+                isLoadingVouchers = true
                 transactions = SupabaseClient.getLeafCoinTransactions(profile!!.id)
                 availableVouchers = SupabaseClient.getVouchers()
                 val allCashRedemptions = SupabaseClient.getCashRedemptions()
@@ -72,6 +79,7 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
 
                 val allVoucherRedemptions = SupabaseClient.getVoucherRedemptions()
                 myVoucherRedemptions = allVoucherRedemptions.filter { it.userId == profile!!.id }
+                isLoadingVouchers = false
 
                 SessionManager.refreshProfile()
             }
@@ -84,24 +92,13 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.Default.ArrowBack, contentDescription = "Back", tint = MaterialTheme.colorScheme.onBackground)
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Wallet",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+            EcoTopAppBar(
+                title = "LeafCoin Wallet",
+                subtitle = "Redeem Coins for UPI Cash or Partner Vouchers",
+                onBack = onBack
+            )
         }
     ) { paddingValues ->
         LazyColumn(
@@ -112,147 +109,142 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Spacer(modifier = Modifier.height(4.dp))
-                // Coins & Wallet Value Card
-                GlassCard {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column {
-                            Text(
-                                text = "Total Coins Balance",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = Slate400
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                EcoCoinIcon(size = 34.dp)
-                                Spacer(modifier = Modifier.width(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+                FadeSlideIn {
+                    LiquidGlassCard(highlightColor = LeafCoinGold) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column {
                                 Text(
-                                    text = "$userCoins",
-                                    style = MaterialTheme.typography.headlineLarge,
-                                    color = LeafCoinGold,
-                                    fontWeight = FontWeight.Bold
+                                    text = "Total Coins Balance",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    EcoCoinIcon(
+                                        size = 38.dp,
+                                        modifier = Modifier.offset(y = coinFloatY.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = "$animatedCoins",
+                                        style = MaterialTheme.typography.headlineLarge,
+                                        color = LeafCoinGold,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = "Redeemable Cash",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "₹${String.format(Locale.US, "%.2f", cashEquivalent)}",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = EcoEmerald500,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = LeafCoinGold.copy(alpha = 0.15f),
+                                    border = androidx.compose.foundation.BorderStroke(0.8.dp, LeafCoinGold.copy(alpha = 0.4f)),
+                                    modifier = Modifier.padding(top = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "10 Coins = ₹1.00",
+                                        color = LeafCoinGold,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = "Redeemable Cash",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = Slate400
-                            )
-                            Text(
-                                text = "₹${String.format(Locale.US, "%.2f", cashEquivalent)}",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = EcoEmerald400,
-                                fontWeight = FontWeight.Bold
-                            )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        if (!isOnline) {
                             Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = LeafCoinGold.copy(alpha = 0.15f),
-                                border = androidx.compose.foundation.BorderStroke(0.5.dp, LeafCoinGold.copy(alpha = 0.3f)),
-                                modifier = Modifier.padding(top = 4.dp)
+                                color = CoralRed.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, CoralRed.copy(alpha = 0.4f)),
+                                modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
-                                    text = "10 Coins = ₹1.00",
-                                    color = LeafCoinGold,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    text = "Offline Mode: Connect to the internet to redeem vouchers or cash.",
+                                    color = CoralRed,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(10.dp)
                                 )
                             }
+                            Spacer(modifier = Modifier.height(8.dp))
                         }
+                        EcoButton(
+                            text = if (!isOnline) "Offline · Internet Required" else if (userCoins >= 1000) "Redeem Coins for Cash via UPI" else "Min ₹100 (1,000 Coins) to Redeem Cash",
+                            icon = Icons.Default.CurrencyRupee,
+                            enabled = isOnline && userCoins >= 1000,
+                            onClick = { showCashRedeemDialog = true }
+                        )
                     }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Direct UPI Cash Payout Trigger (Requires Internet)
-                    if (!isOnline) {
-                        Surface(
-                            color = CoralRed.copy(alpha = 0.14f),
-                            shape = RoundedCornerShape(10.dp),
-                            border = androidx.compose.foundation.BorderStroke(1.dp, CoralRed.copy(alpha = 0.4f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Offline Mode: Connect to the internet to redeem vouchers or cash.",
-                                color = CoralRed,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-                    EcoButton(
-                        text = if (!isOnline) "Offline · Internet Required" else if (userCoins >= 1000) "Redeem Coins for Cash via UPI" else "Min ₹100 (1,000 Coins) to Redeem Cash",
-                        icon = Icons.Default.CurrencyRupee,
-                        enabled = isOnline && userCoins >= 1000,
-                        onClick = { showCashRedeemDialog = true }
-                    )
                 }
             }
 
             if (statusMessage != null) {
                 item {
-                    StatusBadge(text = statusMessage!!, color = EcoEmerald400)
+                    StatusBadge(text = statusMessage!!, color = EcoEmerald500)
                 }
             }
 
-            // ==========================================
-            // ADMIN-LISTED PARTNER VOUCHERS SECTION
-            // ==========================================
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = "🎁 Partner Eco Vouchers",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Redeem Coins for shopping and service discount vouchers",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Slate400
-                        )
+                SectionHeaderRow(
+                    title = "Partner Eco Vouchers",
+                    subtitle = "Redeem Coins for shopping & zero-waste rewards"
+                )
+            }
+
+            if (isLoadingVouchers && availableVouchers.isEmpty()) {
+                item {
+                    StitchSkeletonCard(height = 120.dp)
+                }
+            } else if (availableVouchers.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        icon = Icons.Default.CardGiftcard,
+                        title = "No Partner Vouchers Yet",
+                        subtitle = "New eco-friendly shopping vouchers appear here as soon as partners publish deals.",
+                        accentColor = LeafCoinGold
+                    )
+                }
+            } else {
+                item {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        items(availableVouchers) { voucher ->
+                            val canAfford = isOnline && userCoins >= voucher.coinCost
+                            FlippableVoucherCard(
+                                voucher = voucher,
+                                modifier = Modifier.width(280.dp),
+                                onRedeemClick = if (canAfford) {
+                                    { selectedVoucherForRedeem = voucher }
+                                } else null
+                            )
+                        }
                     }
                 }
             }
 
             item {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    items(availableVouchers) { voucher ->
-                        val canAfford = isOnline && userCoins >= voucher.coinCost
-                        FlippableVoucherCard(
-                            voucher = voucher,
-                            modifier = Modifier.width(280.dp),
-                            onRedeemClick = if (canAfford) {
-                                { selectedVoucherForRedeem = voucher }
-                            } else null
-                        )
-                    }
-                }
-            }
-
-            // ==========================================
-            // VOUCHER HISTORY & PURCHASED VOUCHERS
-            // ==========================================
-            item {
-                Text(
-                    text = "🎟️ Voucher History & Purchased Vouchers",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onBackground,
-                    fontWeight = FontWeight.Bold
+                SectionHeaderRow(
+                    title = "Voucher History",
+                    subtitle = "Track pending requests & active coupon codes"
                 )
             }
 
@@ -270,12 +262,13 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                 items(myVoucherRedemptions) { red ->
                     val isPending = red.status == "waitlist" || red.status == "pending"
                     Surface(
-                        color = Slate850,
+                        color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(14.dp),
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
                             if (isPending) LeafCoinGold.copy(alpha = 0.5f) else EcoEmerald500.copy(alpha = 0.6f)
                         ),
+                        shadowElevation = 2.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
@@ -287,19 +280,19 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = red.voucherTitle,
-                                        color = Color.White,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp
                                     )
                                     Text(
                                         text = "${red.brandName} · Paid ${red.coinCost} Coins",
-                                        color = Slate400,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontSize = 11.sp
                                     )
                                 }
                                 StatusBadge(
-                                    text = if (isPending) "WAITING LIST ⏳" else "ACTIVE ✓",
-                                    color = if (isPending) LeafCoinGold else EcoEmerald400
+                                    text = if (isPending) "WAITING LIST" else "ACTIVE ✓",
+                                    color = if (isPending) LeafCoinGold else EcoEmerald500
                                 )
                             }
 
@@ -308,8 +301,8 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                             if (isPending) {
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = Slate900,
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(10.dp),
@@ -319,17 +312,16 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(
                                             text = "Waiting for Admin to issue digital voucher code. Details will be delivered here and to ${profile?.email ?: "your email"}.",
-                                            color = Slate300,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontSize = 11.sp,
                                             lineHeight = 15.sp
                                         )
                                     }
                                 }
                             } else {
-                                // Completed / Fulfilled by Admin
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = EcoEmerald900.copy(alpha = 0.25f),
+                                    color = EcoEmerald500.copy(alpha = 0.12f),
                                     border = androidx.compose.foundation.BorderStroke(1.dp, EcoEmerald500.copy(alpha = 0.4f))
                                 ) {
                                     Column(modifier = Modifier.padding(10.dp)) {
@@ -341,13 +333,13 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                                             Column {
                                                 Text(
                                                     text = "VOUCHER DETAILS & CODE",
-                                                    color = EcoEmerald400,
+                                                    color = EcoEmerald500,
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold
                                                 )
                                                 Text(
                                                     text = red.voucherDetails ?: "ECO-CLAIMED",
-                                                    color = Color.White,
+                                                    color = MaterialTheme.colorScheme.onSurface,
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 14.sp
                                                 )
@@ -357,15 +349,16 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? AndroidClipboardManager
                                                     clipboard?.setPrimaryClip(ClipData.newPlainText("Voucher Code", code))
                                                     statusMessage = "Copied voucher code to clipboard!"
+                                                    SessionManager.showPopup("Voucher Code Copied!", code, PopupType.SUCCESS)
                                                 }
                                             }) {
-                                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = EcoEmerald400)
+                                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = EcoEmerald500)
                                             }
                                         }
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = "✉️ Voucher code and usage terms delivered to ${red.userEmail ?: profile?.email} ✓",
-                                            color = Slate300,
+                                            text = "Voucher code and usage terms delivered to ${red.userEmail ?: profile?.email} ✓",
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontSize = 10.sp
                                         )
                                     }
@@ -376,15 +369,12 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                 }
             }
 
-            // ==========================================
-            // CASH UPI REDEMPTIONS (WAITLIST QUEUE)
-            // ==========================================
             if (cashRedemptions.isNotEmpty()) {
                 item {
                     Text(
                         text = "💸 Cash UPI Redemptions",
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.onBackground,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -392,7 +382,7 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                 items(cashRedemptions) { red ->
                     val isPending = red.status == "waitlist" || red.status == "processing"
                     Surface(
-                        color = Slate850,
+                        color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(12.dp),
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
@@ -408,39 +398,36 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                             Column {
                                 Text(
                                     text = "₹${String.format(Locale.US, "%.2f", red.cashAmount)} Cash Payout",
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
                                 )
                                 Text(
                                     text = "UPI: ${red.upiId} · ${red.coinsAmount} Coins Redeemed",
-                                    color = Slate400,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 11.sp
                                 )
                                 Text(
                                     text = if (isPending) "Status: Waiting List Queue (Processing)" else "Status: Settled · Credited to UPI ✓",
-                                    color = if (isPending) LeafCoinGold else EcoEmerald400,
+                                    color = if (isPending) LeafCoinGold else EcoEmerald500,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
                             StatusBadge(
                                 text = if (isPending) "WAITLIST" else "SETTLED ✓",
-                                color = if (isPending) LeafCoinGold else EcoEmerald400
+                                color = if (isPending) LeafCoinGold else EcoEmerald500
                             )
                         }
                     }
                 }
             }
 
-            // ==========================================
-            // COINS ACTIVITY LEDGER
-            // ==========================================
             item {
                 Text(
                     text = "Coins Activity Ledger",
                     style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onBackground,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -448,8 +435,9 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
             if (transactions.isEmpty()) {
                 item {
                     Surface(
-                        color = Slate850,
+                        color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -459,9 +447,10 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                             EcoCoinIcon(size = 18.dp)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Initial Welcome Bonus: +50 Coins credited 🪙",
+                                text = "Initial Welcome Bonus: +50 Coins credited",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = LeafCoinGold
+                                color = LeafCoinGold,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
@@ -469,9 +458,9 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
             } else {
                 items(transactions) { tx ->
                     Surface(
-                        color = Slate850,
+                        color = MaterialTheme.colorScheme.surface,
                         shape = RoundedCornerShape(12.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -483,18 +472,18 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                                 Text(
                                     text = tx.description,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = tx.type.replace("_", " ").uppercase(),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Slate400
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Text(
                                 text = if (tx.amount > 0) "+${tx.amount}" else "${tx.amount}",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = if (tx.amount > 0) EcoEmerald400 else CoralRed,
+                                color = if (tx.amount > 0) EcoEmerald500 else CoralRed,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -502,56 +491,51 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(20.dp)) }
+            item { Spacer(modifier = Modifier.height(96.dp)) }
         }
 
-        // ==========================================
-        // VOUCHER REDEMPTION CONFIRMATION DIALOG
-        // ==========================================
         if (selectedVoucherForRedeem != null) {
             val v = selectedVoucherForRedeem!!
             val rupeeValue = v.coinCost / 10.0
             AlertDialog(
                 onDismissRequest = { selectedVoucherForRedeem = null },
-                containerColor = Slate850,
-                titleContentColor = Color.White,
-                textContentColor = Slate300,
-                title = { Text("Redeem ${v.brandName} Voucher?") },
+                containerColor = MaterialTheme.colorScheme.surface,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                title = { Text("Redeem ${v.brandName} Voucher?", fontWeight = FontWeight.Bold) },
                 text = {
                     Column {
-                        Text("You are redeeming ${v.coinCost} Coins for:", color = Slate300)
+                        Text("You are redeeming ${v.coinCost} Coins for:")
                         Spacer(modifier = Modifier.height(4.dp))
-                        Text(v.title, fontWeight = FontWeight.Bold, color = Color.White)
-                        Text(v.description ?: "", fontSize = 12.sp, color = Slate400)
+                        Text(v.title, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                        Text(v.description ?: "", fontSize = 12.sp)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("Value: ₹${String.format(Locale.US, "%.0f", rupeeValue)} (10 Coins = ₹1.00)", color = EcoEmerald400, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Value: ₹${String.format(Locale.US, "%.0f", rupeeValue)} (10 Coins = ₹1.00)", color = EcoEmerald500, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(modifier = Modifier.height(8.dp))
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Slate900,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, CardBorder)
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Text(
                                 text = "Notice: This request is sent to the Waiting List. Once approved, Admin will issue your official digital voucher code, which will appear in your Wallet and be delivered to your registered email (${profile?.email ?: "account"}).",
-                                color = Slate400,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontSize = 10.sp,
                                 modifier = Modifier.padding(8.dp)
                             )
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("Remaining Balance after redemption: ${userCoins - v.coinCost} Coins", color = LeafCoinGold, fontSize = 11.sp)
+                        Text("Remaining Balance after redemption: ${userCoins - v.coinCost} Coins", color = LeafCoinGold, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }
                 },
                 confirmButton = {
                     Button(
-                        colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald500),
+                        colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
                         onClick = {
                             scope.launch {
                                 if (profile != null) {
-                                    // Deduct coins immediately
                                     SupabaseClient.redeemLeafCoins(profile!!.id, v.coinCost, "Redeemed ${v.title}")
 
-                                    // Add to voucher waiting list
                                     val newRedemption = VoucherRedemption(
                                         id = UUID.randomUUID().toString(),
                                         userId = profile!!.id,
@@ -566,27 +550,32 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                                     )
                                     SupabaseClient.submitVoucherRedemption(newRedemption)
 
-                                    statusMessage = "🎉 Redemption submitted! Added to waiting list. Admin will issue your code shortly."
+                                    val msg = "Voucher requested! Added to waiting list."
+                                    statusMessage = msg
+                                    SessionManager.notifyEvent(
+                                        context = context,
+                                        title = "Voucher Claim Submitted",
+                                        message = "${v.title} (${v.coinCost} Coins) added to waiting list.",
+                                        type = PopupType.SUCCESS,
+                                        pushNotification = true
+                                    )
                                     refresh()
                                 }
                             }
                             selectedVoucherForRedeem = null
                         }
                     ) {
-                        Text("Confirm & Submit to Waiting List", color = Slate950, fontWeight = FontWeight.Bold)
+                        Text("Confirm & Submit", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { selectedVoucherForRedeem = null }) {
-                        Text("Cancel", color = Slate400)
+                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             )
         }
 
-        // ==========================================
-        // REAL CASH REDEEM DIALOG (10 COINS = 1 RUPEE)
-        // ==========================================
         if (showCashRedeemDialog) {
             val coinsToRedeem = redeemCoinsInput.toIntOrNull() ?: 0
             val payoutRupees = coinsToRedeem / 10.0
@@ -595,9 +584,9 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
 
             AlertDialog(
                 onDismissRequest = { showCashRedeemDialog = false },
-                containerColor = Slate850,
-                titleContentColor = Color.White,
-                textContentColor = Slate300,
+                containerColor = MaterialTheme.colorScheme.surface,
+                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         EcoCoinIcon(size = 22.dp)
@@ -609,8 +598,7 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                     Column {
                         Text(
                             text = "Exchange your verified coins directly for cash sent to your UPI ID.\nRate: 10 Coins = ₹1.00",
-                            fontSize = 12.sp,
-                            color = Slate400
+                            fontSize = 12.sp
                         )
                         Spacer(modifier = Modifier.height(14.dp))
 
@@ -660,15 +648,15 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("Available: $userCoins Coins", fontSize = 11.sp, color = Slate400)
-                            Text("Payout Amount: ₹${String.format(Locale.US, "%.2f", payoutRupees)}", fontSize = 12.sp, color = EcoEmerald400, fontWeight = FontWeight.Bold)
+                            Text("Available: $userCoins Coins", fontSize = 11.sp)
+                            Text("Payout Amount: ₹${String.format(Locale.US, "%.2f", payoutRupees)}", fontSize = 12.sp, color = EcoEmerald500, fontWeight = FontWeight.Bold)
                         }
                     }
                 },
                 confirmButton = {
                     Button(
                         enabled = canSubmit && !isSubmittingCashRedeem,
-                        colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald500),
+                        colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
                         onClick = {
                             scope.launch {
                                 isSubmittingCashRedeem = true
@@ -689,7 +677,15 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                                     val updatedProfile = profile!!.copy(upiId = redeemUpiId, upiHolderName = redeemHolderName)
                                     SupabaseClient.updateProfile(updatedProfile)
 
-                                    statusMessage = "🎉 Redemption of ₹${String.format(Locale.US, "%.2f", payoutRupees)} requested! Added to UPI payment waitlist."
+                                    val cashStr = String.format(Locale.US, "%.2f", payoutRupees)
+                                    statusMessage = "Redemption of ₹$cashStr requested! Added to UPI payment waitlist."
+                                    SessionManager.notifyEvent(
+                                        context = context,
+                                        title = "UPI Payout Requested",
+                                        message = "₹$cashStr ($coinsToRedeem Coins) sent to $redeemUpiId queue.",
+                                        type = PopupType.SUCCESS,
+                                        pushNotification = true
+                                    )
                                     refresh()
                                 }
                                 isSubmittingCashRedeem = false
@@ -699,14 +695,14 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                     ) {
                         Text(
                             text = if (isSubmittingCashRedeem) "Submitting..." else "Confirm & Redeem ₹${String.format(Locale.US, "%.2f", payoutRupees)}",
-                            color = Slate950,
+                            color = Color.White,
                             fontWeight = FontWeight.Bold
                         )
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showCashRedeemDialog = false }) {
-                        Text("Cancel", color = Slate400)
+                        Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             )
