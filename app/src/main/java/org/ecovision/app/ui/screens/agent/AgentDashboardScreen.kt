@@ -483,7 +483,7 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 OutlinedButton(
-                                    onClick = { dialUser(order.buyerId, order.buyer?.mobile) },
+                                    onClick = { dialUser(order.userId, null) },
                                     modifier = Modifier.weight(0.9f).heightIn(min = 48.dp),
                                     shape = RoundedCornerShape(999.dp),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)

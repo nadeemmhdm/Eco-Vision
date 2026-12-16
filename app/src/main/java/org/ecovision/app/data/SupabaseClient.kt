@@ -18,6 +18,8 @@ import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.isSuccess
 import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.*
@@ -276,7 +278,7 @@ object SupabaseClient {
                 } ?: return@withContext null
 
                 val fileName = "${folder}_${UUID.randomUUID()}.jpg"
-                val storageUrl = "$SUPABASE_URL/storage/v1/object/ecovision-media/$folder/$fileName"
+                val storageUrl = "$BASE_URL/storage/v1/object/ecovision-media/$folder/$fileName"
                 val uploadedOk = try {
                     val resp = httpClient.post(storageUrl) {
                         supabaseHeaders()
@@ -288,7 +290,7 @@ object SupabaseClient {
                     false
                 }
                 if (uploadedOk) {
-                    "$SUPABASE_URL/storage/v1/object/public/ecovision-media/$folder/$fileName"
+                    "$BASE_URL/storage/v1/object/public/ecovision-media/$folder/$fileName"
                 } else {
                     val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
                     "data:image/jpeg;base64,$b64"
