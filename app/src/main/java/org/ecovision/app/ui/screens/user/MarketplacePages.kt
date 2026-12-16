@@ -123,7 +123,7 @@ fun ProductDetailScreen(
     ) { paddingValues ->
         if (isLoading) {
             Box(modifier = Modifier.fillMaxSize().padding(paddingValues), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = EcoEmerald500)
+                UiverseCrossingLoader()
             }
             return@Scaffold
         }
@@ -1494,7 +1494,7 @@ fun AddEditUpcycleProductScreen(
     ) { paddingValues ->
         if (isLoading) {
             Box(modifier = Modifier.fillMaxSize().padding(paddingValues), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = EcoEmerald500)
+                UiverseCrossingLoader()
             }
             return@Scaffold
         }
@@ -1838,7 +1838,7 @@ fun StoreBargainsScreen(
 
             if (isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = EcoEmerald500)
+                    UiverseCrossingLoader()
                 }
             } else if (displayedOffers.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

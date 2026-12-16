@@ -2617,25 +2617,38 @@ fun AnimatedInAppPopupBanner(
         modifier = modifier
     ) {
         if (popup != null) {
-            val (accent, icon) = when (popup.type) {
-                PopupType.SUCCESS -> EcoEmerald500 to Icons.Default.CheckCircle
-                PopupType.INFO -> TechBlue to Icons.Default.NotificationsActive
-                PopupType.WARNING -> LeafCoinGold to Icons.Default.Warning
-                PopupType.ERROR -> CoralRed to Icons.Default.ErrorOutline
-            }
-            val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+            if (popup.type == PopupType.SUCCESS) {
+                UiverseSuccessNoticeCard(
+                    heading = popup.title,
+                    body = popup.message,
+                    primaryButtonText = "OK",
+                    secondaryButtonText = "Dismiss",
+                    onPrimaryClick = onDismiss,
+                    onSecondaryClick = onDismiss,
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                )
+            } else {
+                val (accent, icon) = when (popup.type) {
+                    PopupType.SUCCESS -> EcoEmerald500 to Icons.Default.CheckCircle
+                    PopupType.INFO -> TechBlue to Icons.Default.NotificationsActive
+                    PopupType.WARNING -> LeafCoinGold to Icons.Default.Warning
+                    PopupType.ERROR -> CoralRed to Icons.Default.ErrorOutline
+                }
+                val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
-            Surface(
-                color = if (isDark) Slate900 else Color.White,
-                shape = RoundedCornerShape(18.dp),
-                border = androidx.compose.foundation.BorderStroke(1.5.dp, accent.copy(alpha = 0.6f)),
-                shadowElevation = 12.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .clickable { onDismiss() }
-            ) {
+                Surface(
+                    color = if (isDark) Slate900 else Color.White,
+                    shape = RoundedCornerShape(18.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.5.dp, accent.copy(alpha = 0.6f)),
+                    shadowElevation = 12.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .clickable { onDismiss() }
+                ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2697,6 +2710,7 @@ fun AnimatedInAppPopupBanner(
                         )
                     }
                 }
+            }
             }
         }
     }

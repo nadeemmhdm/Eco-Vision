@@ -299,7 +299,7 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
             ) {
                 NavHost(
                     navController = navController,
-                    startDestination = initialDestination,
+                    startDestination = Screen.Splash.route,
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 600.dp),

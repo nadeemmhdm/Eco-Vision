@@ -1173,6 +1173,13 @@ fun AuthScreen(onAuthSuccess: (Profile) -> Unit) {
                                         keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() })
                                     )
 
+                                    var selectedGender by remember { mutableStateOf("male") }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    UiverseGenderSelector(
+                                        selectedGender = selectedGender,
+                                        onSelectGender = { selectedGender = it }
+                                    )
+
                                     Spacer(modifier = Modifier.height(12.dp))
 
                                     Surface(

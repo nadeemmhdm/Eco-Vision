@@ -108,7 +108,7 @@ fun SplashScreen(
     }
 
     LaunchedEffect(Unit) {
-        delay(850.milliseconds)
+        delay(1200.milliseconds)
         minSplashElapsed = true
     }
 
@@ -167,54 +167,9 @@ fun SplashScreen(
                 .alpha(contentAlpha)
                 .padding(horizontal = 32.dp)
         ) {
-            // Animated Logo Orb
-            Box(
-                modifier = Modifier
-                    .offset(y = floatOffset.dp)
-                    .scale(logoScale * pulseScale)
-                    .size(144.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                EcoEmerald500.copy(alpha = 0.45f),
-                                EcoEmerald600.copy(alpha = 0.16f),
-                                Color.Transparent
-                            )
-                        )
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(120.dp)
-                        .clip(RoundedCornerShape(30.dp))
-                        .background(Color.White)
-                        .border(2.dp, EcoEmerald400.copy(alpha = 0.75f), RoundedCornerShape(30.dp))
-                        .padding(6.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    EcoVisionAppLogo(
-                        size = 108.dp,
-                        contentScale = ContentScale.Fit,
-                        framed = false
-                    )
-                }
-            }
+            org.ecovision.app.ui.components.UiverseTruckSplashLoader()
 
-            Spacer(modifier = Modifier.height(26.dp))
-
-            Text(
-                text = "EcoVision",
-                style = MaterialTheme.typography.headlineLarge.copy(
-                    fontSize = 38.sp,
-                    letterSpacing = 1.2.sp
-                ),
-                color = Color.White,
-                fontWeight = FontWeight.ExtraBold
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             Text(
                 text = "Smart Waste • Dynamic Pricing • Verified Loop",
@@ -223,7 +178,7 @@ fun SplashScreen(
                 fontWeight = FontWeight.SemiBold
             )
 
-            Spacer(modifier = Modifier.height(30.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             LinearProgressIndicator(
                 progress = { barProgress },

@@ -242,7 +242,7 @@ fun MarketplaceScreen(
 
             if (isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = EcoEmerald500)
+                    UiverseCrossingLoader()
                 }
             } else if (filteredProducts.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

@@ -67,6 +67,7 @@ fun ProfileScreen(
     var isSubmittingKyc by remember { mutableStateOf(false) }
 
     // Section 5: Agent Vehicle State
+    var selectedVehicleType by remember { mutableStateOf("Car") }
     var newVehicleNumberInput by remember { mutableStateOf("") }
     var newVehiclePhotoUri by remember { mutableStateOf<String?>(null) }
     var isSubmittingVehicleChange by remember { mutableStateOf(false) }
@@ -665,6 +666,20 @@ fun ProfileScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Text(
+                        text = "Select Vehicle Type",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    UiverseVehicleTypeSelector(
+                        selectedVehicle = selectedVehicleType,
+                        onSelectVehicle = { selectedVehicleType = it }
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))

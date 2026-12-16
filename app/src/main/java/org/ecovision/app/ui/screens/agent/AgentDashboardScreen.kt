@@ -557,55 +557,71 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                         Text(text = "Address: ${req.pickupAddress}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                         Text(text = "Est. Weight: ${req.totalEstimatedWeight} kg • Est. ₹${req.totalEstimatedAmount.toInt()}", color = LeafCoinGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         Spacer(modifier = Modifier.height(8.dp))
-                        // Pickup Progress Stepper (Assigned -> On the Way -> At Doorstep)
-                        val progressSteps = listOf(
-                            "agent_assigned" to "Assigned",
-                            "on_the_way" to "On the Way",
-                            "at_doorstep" to "At Doorstep"
+                        // Uiverse.io Pickup Progress Stepper (Assigned -> On the Way -> At Doorstep)
+                        val progressKeys = listOf("agent_assigned", "on_the_way", "at_doorstep")
+                        val activeStepIdx = progressKeys.indexOf(req.status).let { if (it == -1) 0 else it }
+                        val stepperItems = listOf(
+                            UiverseStepItem(
+                                title = "Pickup Assigned",
+                                statusLabel = if (activeStepIdx > 0) "Completed" else "In Progress",
+                                timeLabel = "Agent ${profile?.fullName ?: "Assigned"}"
+                            ),
+                            UiverseStepItem(
+                                title = "On the Way",
+                                statusLabel = when {
+                                    activeStepIdx > 1 -> "Completed"
+                                    activeStepIdx == 1 -> "In Progress"
+                                    else -> "Pending"
+                                },
+                                timeLabel = "En route to ${req.pickupAddress.take(28)}"
+                            ),
+                            UiverseStepItem(
+                                title = "At Doorstep",
+                                statusLabel = if (activeStepIdx == 2) "In Progress" else "Pending",
+                                timeLabel = "Ready for certified scale weighing"
+                            )
                         )
-                        val activeStepIdx = progressSteps.indexOfFirst { it.first == req.status }.let { if (it == -1) 0 else it }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            progressSteps.forEachIndexed { idx, (stepKey, stepLabel) ->
-                                val reached = idx <= activeStepIdx
-                                Surface(
-                                    color = if (reached) EcoEmerald600.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                    shape = RoundedCornerShape(999.dp),
-                                    border = androidx.compose.foundation.BorderStroke(
-                                        1.dp,
-                                        if (reached) EcoEmerald500 else MaterialTheme.colorScheme.outlineVariant
-                                    ),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .clickable {
-                                            if (req.status != stepKey) {
-                                                scope.launch {
-                                                    SupabaseClient.updatePickupProgress(req.id, stepKey)
-                                                    SessionManager.showPopup(
-                                                        "Progress Updated",
-                                                        "Pickup status changed to $stepLabel.",
-                                                        PopupType.INFO
-                                                    )
-                                                    refresh()
-                                                }
-                                            }
-                                        }
-                                ) {
-                                    Text(
-                                        text = stepLabel,
-                                        color = if (reached) EcoEmerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
+                        UiverseProgressStepper(
+                            steps = stepperItems,
+                            currentStepIndex = activeStepIdx,
+                            onSelectStep = { idx ->
+                                val targetKey = progressKeys[idx]
+                                if (req.status != targetKey) {
+                                    scope.launch {
+                                        SupabaseClient.updatePickupProgress(req.id, targetKey)
+                                        SessionManager.showPopup(
+                                            "Progress Updated",
+                                            "Pickup status changed to ${stepperItems[idx].title}.",
+                                            PopupType.INFO
+                                        )
+                                        refresh()
+                                    }
+                                }
+                            },
+                            onPrevious = {
+                                if (activeStepIdx > 0) {
+                                    val prevKey = progressKeys[activeStepIdx - 1]
+                                    scope.launch {
+                                        SupabaseClient.updatePickupProgress(req.id, prevKey)
+                                        refresh()
+                                    }
+                                }
+                            },
+                            onNext = {
+                                if (activeStepIdx < progressKeys.lastIndex) {
+                                    val nextKey = progressKeys[activeStepIdx + 1]
+                                    scope.launch {
+                                        SupabaseClient.updatePickupProgress(req.id, nextKey)
+                                        SessionManager.showPopup(
+                                            "Progress Updated",
+                                            if (nextKey == "at_doorstep") "Citizen notified you are at the doorstep." else "Citizen notified you are on the way.",
+                                            PopupType.INFO
+                                        )
+                                        refresh()
+                                    }
                                 }
                             }
-                        }
+                        )
 
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(
