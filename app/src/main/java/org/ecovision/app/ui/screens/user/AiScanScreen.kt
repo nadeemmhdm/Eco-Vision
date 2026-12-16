@@ -887,21 +887,57 @@ fun AiScanScreen(
 
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            Button(
+                            Surface(
                                 onClick = { showUpcycleDialog = true },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = LeafCoinGold),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(vertical = 12.dp)
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.Transparent,
+                                shadowElevation = 4.dp,
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    Color.White.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                            colors = listOf(Color(0xFFF59E0B), LeafCoinGold, Color(0xFFFBBF24))
+                                        )
+                                    )
                             ) {
-                                Icon(Icons.Default.PlayCircle, contentDescription = null, tint = Slate950, modifier = Modifier.size(20.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = "Upscale This Product 🎨 (YouTube DIY)",
-                                    color = Slate950,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(Icons.Default.PlayCircle, contentDescription = null, tint = Slate950, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Upcycle This Product • DIY",
+                                        color = Slate950,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Surface(
+                                        color = Color(0xFFFF0000),
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Text(
+                                            text = "YouTube",
+                                            color = Color.White,
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
                             }
 
                             Spacer(modifier = Modifier.height(10.dp))
@@ -1069,9 +1105,27 @@ fun AiScanScreen(
     }
 
     if (showUpcycleDialog && detectionResult != null) {
-        val videos = detectionResult!!.upcycleVideos.ifEmpty {
-            AiVisionEngine.getUpcycleVideosForCategory(selectedCategoryId, detectionResult!!.wasteName)
-        }.take(5)
+        val currentResult = detectionResult!!
+        var videos by remember(currentResult.wasteName) {
+            mutableStateOf(
+                currentResult.upcycleVideos.ifEmpty {
+                    AiVisionEngine.getUpcycleVideosForCategory(selectedCategoryId, currentResult.wasteName)
+                }.take(5)
+            )
+        }
+        var isLoadingVideos by remember(currentResult.wasteName) { mutableStateOf(true) }
+
+        LaunchedEffect(showUpcycleDialog, currentResult.wasteName) {
+            isLoadingVideos = true
+            val apiKey = SessionManager.getGeminiApiKey(context)
+            videos = AiVisionEngine.fetchLiveUpcycleVideos(
+                googleApiKey = apiKey,
+                wasteName = currentResult.wasteName,
+                material = currentResult.material,
+                categoryId = selectedCategoryId
+            ).take(5)
+            isLoadingVideos = false
+        }
 
         AlertDialog(
             onDismissRequest = { showUpcycleDialog = false },
@@ -1199,8 +1253,16 @@ fun AiScanScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showUpcycleDialog = false }) {
-                    Text("Close", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = {
+                        val q = Uri.encode("DIY upcycle ${detectionResult!!.wasteName} ${detectionResult!!.material}")
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/results?search_query=$q")))
+                    }) {
+                        Text("More on YouTube ↗", color = Color(0xFFFF0000), fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = { showUpcycleDialog = false }) {
+                        Text("Close", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         )

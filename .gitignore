@@ -16,3 +16,6 @@ local.properties
 app/build/
 *.apk
 *.aab
+.env
+.env.local
+!.env.example

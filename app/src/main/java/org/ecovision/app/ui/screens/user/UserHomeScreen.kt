@@ -67,7 +67,8 @@ fun UserHomeScreen(
     onNavigateToMarketplace: () -> Unit,
     onNavigateToWallet: () -> Unit,
     onNavigateToDoorstep: (String) -> Unit,
-    onNavigateToRate: (String) -> Unit
+    onNavigateToRate: (String) -> Unit,
+    onNavigateToSubscriptions: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val profile by SessionManager.currentProfile.collectAsState()
@@ -145,11 +146,29 @@ fun UserHomeScreen(
         if (showSkeleton) isLoading = true
         coroutineScope {
             val pickupsDeferred = async { SupabaseClient.getUserPickups(current.id) }
+            val schedulesDeferred = async { SupabaseClient.getPickupSchedulesMap() }
             val binDeferred = async { SupabaseClient.getVirtualBin(current.id) }
             val alertsDeferred = async { SupabaseClient.getAdminNotifications(current.role) }
             val dutyDeferred = async { SupabaseClient.isAnyAgentOnDuty() }
 
-            activePickups = pickupsDeferred.await()
+            val scheduleMap = schedulesDeferred.await()
+            val mergedPickups = pickupsDeferred.await().map { p ->
+                val sched = scheduleMap[p.id]
+                if (sched != null) p.copy(scheduledDate = sched.first, scheduledTimeSlot = sched.second) else p
+            }
+            activePickups = mergedPickups
+            mergedPickups.forEach { p ->
+                val d = p.scheduledDate
+                if (!d.isNullOrBlank() && p.status != "completed") {
+                    PickupReminderReceiver.scheduleMorning5AmReminder(
+                        context = context,
+                        requestId = p.id,
+                        scheduledDateYmd = d,
+                        timeSlot = p.scheduledTimeSlot ?: "09:00 AM",
+                        address = p.pickupAddress
+                    )
+                }
+            }
             val bin = binDeferred.await()
             virtualBinCount = bin.size
             virtualBinValue = bin.sumOf { it.estimatedPrice }
@@ -815,8 +834,22 @@ fun UserHomeScreen(
                             "Waiting for acceptance"
                         }
 
+                        var agentLiveCoords by remember(pickup.agentId) { mutableStateOf<Pair<Double, Double>?>(null) }
+                        LaunchedEffect(pickup.agentId, realtimeTick) {
+                            val aid = pickup.agentId
+                            if (!aid.isNullOrBlank()) {
+                                agentLiveCoords = SupabaseClient.getAgentLiveLocation(aid)
+                            }
+                        }
+                        val slotText = if (!pickup.scheduledDate.isNullOrBlank()) {
+                            "${pickup.scheduledDate} (${pickup.scheduledTimeSlot ?: "09:00 AM"}) • Est. ₹${pickup.totalEstimatedAmount.toInt()}"
+                        } else if (hasAssignedAgent) {
+                            "Agent Assigned • Est. ₹${pickup.totalEstimatedAmount.toInt()}"
+                        } else {
+                            "Requested • Est. ₹${pickup.totalEstimatedAmount.toInt()}"
+                        }
                         Image3PickupLiveCard(
-                            scheduledSlot = if (hasAssignedAgent) "Agent Assigned • Est. ₹${pickup.totalEstimatedAmount.toInt()}" else "Requested • Est. ₹${pickup.totalEstimatedAmount.toInt()}",
+                            scheduledSlot = slotText,
                             isOnTime = hasAssignedAgent,
                             step = currentStep,
                             etaMinutes = when {
@@ -830,6 +863,8 @@ fun UserHomeScreen(
                             vehiclePlate = realVehiclePlate,
                             vehicleType = if (hasAssignedAgent) "Eco Green Van" else "${pickup.district ?: profile?.district ?: "Local"} Zone",
                             addressText = pickup.pickupAddress,
+                            agentLat = agentLiveCoords?.first,
+                            agentLng = agentLiveCoords?.second,
                             onCallClick = {
                                 if (!hasAssignedAgent || realAgentPhone.isBlank()) {
                                     SessionManager.showPopup(
@@ -932,18 +967,32 @@ fun UserHomeScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
                             onClick = onNavigateToBin,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(0.9f)
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                         ) {
-                            Text("View Bin", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+                            Text(
+                                text = "View Bin",
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
 
-                        Button(
+                        EcoButton(
+                            text = "Request Pickup",
+                            icon = Icons.Default.LocalShipping,
+                            modifier = Modifier.weight(1.4f),
                             onClick = {
                                 if (profile?.kycStatus == "verified") {
                                     showSchedulePickupModal = true
@@ -954,15 +1003,8 @@ fun UserHomeScreen(
                                         PopupType.WARNING
                                     )
                                 }
-                            },
-                            modifier = Modifier.weight(1.3f),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600)
-                        ) {
-                            Icon(Icons.Default.LocalShipping, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Request Pickup", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                        }
+                            }
+                        )
                     }
                 }
             }
@@ -1015,6 +1057,27 @@ fun UserHomeScreen(
                         Icon(Icons.Default.Payments, null, tint = Color.Black, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Redeem Coins / Open Wallet", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+
+        item {
+            if (!SessionManager.hasPaidSubscription()) {
+                org.ecovision.app.ui.screens.subscription.LockedFeatureGateCard(
+                    featureTitle = "Eco Plus Analytics, Impact Reports & Extra Coin Multiplier",
+                    requiredPlanName = "Eco Plus (₹49/mo)",
+                    onUpgradeClick = onNavigateToSubscriptions
+                )
+            } else {
+                GlassCard(modifier = Modifier.clickable { onNavigateToSubscriptions() }) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("EcoVision Membership: Active ✓", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = EcoEmerald500)
+                        Text("Manage →", fontSize = 12.sp, color = TechBlue, fontWeight = FontWeight.Bold)
                     }
                 }
             }

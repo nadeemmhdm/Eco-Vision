@@ -68,6 +68,16 @@ fun AgentDashboardScreen(
         refresh()
     }
 
+    LaunchedEffect(profile?.id, activePickups.size) {
+        val agentId = profile?.id ?: return@LaunchedEffect
+        if (activePickups.isNotEmpty()) {
+            val coords = DeviceLocationHelper.getLastKnownCoordinates(context)
+            if (coords != null) {
+                SupabaseClient.updateAgentLiveLocation(agentId, coords.first, coords.second)
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -319,6 +329,13 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
     var availablePickups by remember { mutableStateOf<List<PickupRequest>>(emptyList()) }
     var activePickups by remember { mutableStateOf<List<PickupRequest>>(emptyList()) }
     var storeOrders by remember { mutableStateOf<List<MarketplaceOrder>>(emptyList()) }
+    var scheduleMap by remember { mutableStateOf<Map<String, Pair<String, String>>>(emptyMap()) }
+    var pickupToSchedule by remember { mutableStateOf<PickupRequest?>(null) }
+    var selectedCalendarDate by remember {
+        mutableStateOf(
+            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+        )
+    }
     var selectedPickupForWeighing by remember { mutableStateOf<PickupRequest?>(null) }
     var actualScaleWeight by remember { mutableStateOf("") }
     var pickupPendingConfirm by remember { mutableStateOf<PickupRequest?>(null) }
@@ -332,7 +349,11 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
             availablePickups = SupabaseClient.getAgentAvailablePickups(zones, dist)
             storeOrders = SupabaseClient.getAgentMarketplaceOrders(profile?.id, dist)
             if (profile != null) {
-                activePickups = SupabaseClient.getAgentActivePickups(profile!!.id)
+                scheduleMap = SupabaseClient.getPickupSchedulesMap()
+                activePickups = SupabaseClient.getAgentActivePickups(profile!!.id).map { p ->
+                    val s = scheduleMap[p.id]
+                    if (s != null) p.copy(scheduledDate = s.first, scheduledTimeSlot = s.second) else p
+                }
             }
         }
     }
@@ -366,6 +387,16 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
         refresh()
     }
 
+    LaunchedEffect(profile?.id, activePickups.size) {
+        val agentId = profile?.id ?: return@LaunchedEffect
+        if (activePickups.isNotEmpty()) {
+            val coords = DeviceLocationHelper.getLastKnownCoordinates(context)
+            if (coords != null) {
+                SupabaseClient.updateAgentLiveLocation(agentId, coords.first, coords.second)
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -391,6 +422,88 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
             contentPadding = PaddingValues(top = 14.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Scheduled Pickups Calendar (7-Day Mini Calendar)
+            item {
+                val dateFmt = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US) }
+                val dayFmt = remember { java.text.SimpleDateFormat("EEE\ndd", java.util.Locale.US) }
+                val next7Days = remember {
+                    (0..6).map { offset ->
+                        val cal = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, offset) }
+                        dateFmt.format(cal.time) to dayFmt.format(cal.time)
+                    }
+                }
+                val scheduledForSelected = activePickups.filter { it.scheduledDate == selectedCalendarDate }
+                GlassCard {
+                    Text(
+                        text = "Pickup Schedule Calendar",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Select a date to view scheduled pickups (5:00 AM reminder sent to user).",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        next7Days.forEach { (ymd, label) ->
+                            val isSelected = ymd == selectedCalendarDate
+                            val countOnDay = activePickups.count { it.scheduledDate == ymd }
+                            Surface(
+                                color = if (isSelected) EcoEmerald600 else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { selectedCalendarDate = ymd }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                    if (countOnDay > 0) {
+                                        Text(
+                                            text = "$countOnDay",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = if (isSelected) Color.White else EcoEmerald500
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    if (scheduledForSelected.isEmpty()) {
+                        Text(
+                            text = "No pickups scheduled on $selectedCalendarDate.",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        scheduledForSelected.forEach { sp ->
+                            Text(
+                                text = "• ${sp.user?.fullName ?: "Household"} (${sp.scheduledTimeSlot ?: "09:00 AM"}) — ${sp.pickupAddress}",
+                                fontSize = 11.sp,
+                                color = EcoEmerald500,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
             // 1A. Upcycled P2P Store Orders
             item {
                 Row(
@@ -555,7 +668,40 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                         }
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(text = "Address: ${req.pickupAddress}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-                        Text(text = "Est. Weight: ${req.totalEstimatedWeight} kg • Est. ₹${req.totalEstimatedAmount.toInt()}", color = LeafCoinGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Est. Weight: ${req.totalEstimatedWeight} kg • Est. ₹${req.totalEstimatedAmount.toInt()}",
+                                color = LeafCoinGold,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    val q = Uri.encode(req.pickupAddress)
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$q")))
+                                    } catch (_: Exception) {}
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Icon(Icons.Default.LocationOn, null, tint = TechBlue, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text("Google Map", color = TechBlue, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (!req.scheduledDate.isNullOrBlank()) {
+                            Text(
+                                text = "Scheduled: ${req.scheduledDate} (${req.scheduledTimeSlot ?: "09:00 AM"})",
+                                color = TechBlue,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         Spacer(modifier = Modifier.height(8.dp))
                         // Uiverse.io Pickup Progress Stepper (Assigned -> On the Way -> At Doorstep)
                         val progressKeys = listOf("agent_assigned", "on_the_way", "at_doorstep")
@@ -663,14 +809,31 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        EcoButton(
-                            text = "Weigh & Complete",
-                            icon = Icons.Default.Balance,
-                            onClick = {
-                                selectedPickupForWeighing = req
-                                actualScaleWeight = "${req.totalEstimatedWeight}"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { pickupToSchedule = req },
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
+                            ) {
+                                Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Schedule Date", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
-                        )
+                            EcoButton(
+                                text = "Weigh & Complete",
+                                icon = Icons.Default.Balance,
+                                modifier = Modifier.weight(1.3f),
+                                onClick = {
+                                    selectedPickupForWeighing = req
+                                    actualScaleWeight = "${req.totalEstimatedWeight}"
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -751,6 +914,79 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    // Schedule Date Modal for Waste Pickup (with 5:00 AM morning reminder)
+    if (pickupToSchedule != null) {
+        val targetReq = pickupToSchedule!!
+        val dateFmt = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US) }
+        val dayChoices = remember {
+            (0..6).map { offset ->
+                val cal = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, offset) }
+                dateFmt.format(cal.time)
+            }
+        }
+        var chosenDate by remember(targetReq.id) { mutableStateOf(targetReq.scheduledDate ?: dayChoices.first()) }
+        var chosenSlot by remember(targetReq.id) { mutableStateOf(targetReq.scheduledTimeSlot ?: "09:00 AM - 12:00 PM") }
+
+        AlertDialog(
+            onDismissRequest = { pickupToSchedule = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Schedule Pickup Date", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Pick a date & time slot. A 5:00 AM morning reminder will be scheduled for the user.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        dayChoices.chunked(3).forEach { rowDates ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                rowDates.forEach { d ->
+                                    FilterChip(
+                                        selected = chosenDate == d,
+                                        onClick = { chosenDate = d },
+                                        label = { Text(d.substring(5), fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("09:00 AM - 12:00 PM", "02:00 PM - 05:00 PM").forEach { slot ->
+                            FilterChip(
+                                selected = chosenSlot == slot,
+                                onClick = { chosenSlot = slot },
+                                label = { Text(slot.substringBefore(" -"), fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                    onClick = {
+                        pickupToSchedule = null
+                        scope.launch {
+                            SupabaseClient.updatePickupSchedule(targetReq.id, chosenDate, chosenSlot)
+                            PickupReminderReceiver.scheduleMorning5AmReminder(
+                                context = context,
+                                requestId = targetReq.id,
+                                scheduledDateYmd = chosenDate,
+                                timeSlot = chosenSlot,
+                                address = targetReq.pickupAddress
+                            )
+                            selectedCalendarDate = chosenDate
+                            SessionManager.showPopup("Pickup Scheduled ✓", "Scheduled for $chosenDate ($chosenSlot). 5:00 AM reminder set!", PopupType.SUCCESS)
+                            refresh()
+                        }
+                    }
+                ) {
+                    Text("Save Schedule", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickupToSchedule = null }) { Text("Cancel") }
+            }
+        )
     }
 
     // Confirmation Modal for Waste Pickup Accept
@@ -939,6 +1175,16 @@ fun AgentHistoryScreen(onBack: () -> Unit) {
 
     LaunchedEffect(profile?.id, realtimeTick) {
         refresh()
+    }
+
+    LaunchedEffect(profile?.id, activePickups.size) {
+        val agentId = profile?.id ?: return@LaunchedEffect
+        if (activePickups.isNotEmpty()) {
+            val coords = DeviceLocationHelper.getLastKnownCoordinates(context)
+            if (coords != null) {
+                SupabaseClient.updateAgentLiveLocation(agentId, coords.first, coords.second)
+            }
+        }
     }
 
     Column(

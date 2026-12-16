@@ -32,6 +32,7 @@ object SessionManager {
     private const val KEY_AGENT_DETAILS_JSON = "saved_agent_details_json"
     private const val KEY_COMPANY_DETAILS_JSON = "saved_company_details_json"
     private const val KEY_THEME_MODE = "saved_theme_mode"
+    private const val KEY_SUBSCRIPTION_JSON = "saved_subscription_json"
 
     private val prefs: SharedPreferences by lazy {
         EcoVisionApplication.instance.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -49,6 +50,9 @@ object SessionManager {
         }
     )
     val themeMode: StateFlow<ThemeMode> = _themeMode.asStateFlow()
+
+    private val _activeSubscription = MutableStateFlow<ActiveSubscription?>(null)
+    val activeSubscription: StateFlow<ActiveSubscription?> = _activeSubscription.asStateFlow()
 
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
@@ -351,6 +355,7 @@ object SessionManager {
         if (current != null) return current
         val cachedProfile = loadCachedProfile() ?: return null
         _currentProfile.value = cachedProfile
+        _activeSubscription.value = loadCachedSubscription()
         if (cachedProfile.role == "agent") {
             _agentDetails.value = loadCachedAgentDetails()
         } else if (cachedProfile.role == "company") {
@@ -381,6 +386,7 @@ object SessionManager {
                 clearSession()
             } else {
                 setProfile(freshProfile, persist = true)
+                SupabaseClient.getActiveSubscription(freshProfile.id, freshProfile.role)
             }
         } else if (cachedProfile != null) {
             // Keep cached signed-in user even if network/remote lookup failed
@@ -531,7 +537,33 @@ object SessionManager {
         }
     }
 
+    fun setActiveSubscription(sub: ActiveSubscription?) {
+        _activeSubscription.value = sub
+        try {
+            if (sub != null) {
+                prefs.edit().putString(KEY_SUBSCRIPTION_JSON, json.encodeToString(sub)).apply()
+            } else {
+                prefs.edit().remove(KEY_SUBSCRIPTION_JSON).apply()
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun loadCachedSubscription(): ActiveSubscription? {
+        return try {
+            prefs.getString(KEY_SUBSCRIPTION_JSON, null)?.let {
+                json.decodeFromString<ActiveSubscription>(it)
+            }
+        } catch (_: Exception) { null }
+    }
+
+    fun hasPaidSubscription(): Boolean {
+        val sub = _activeSubscription.value ?: return false
+        if (sub.status != "active") return false
+        return sub.planId !in listOf("eco_free", "buyer_starter")
+    }
+
     fun logout() {
+        setActiveSubscription(null)
         clearSession()
     }
 }

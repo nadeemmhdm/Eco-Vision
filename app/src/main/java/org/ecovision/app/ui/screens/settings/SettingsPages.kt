@@ -926,7 +926,7 @@ fun AboutScreen(onBack: () -> Unit) {
 
         InfoBodyCard(
             title = "Our Mission",
-            body = "EcoVision connects households, verified doorstep pickup agents, and certified B2B recycling companies across Kerala into a transparent circular economy loop. Using AI waste classification, weight-based dynamic pricing, and instant coin rewards, we make responsible recycling effortless and rewarding."
+            body = "EcoVision connects households, verified doorstep pickup agents, and certified B2B recycling companies into a transparent circular economy loop. Currently active in Kerala, India and built to scale into a worldwide circular recycling network."
         )
         InfoBodyCard(
             title = "How It Works",
@@ -934,7 +934,7 @@ fun AboutScreen(onBack: () -> Unit) {
         )
         InfoBodyCard(
             title = "Service Coverage",
-            body = "Supporting all 14 districts of Kerala with real-time GPS pickup routing, digital godown manifests, and ESG carbon offset tracking."
+            body = "Currently live across all 14 districts of Kerala, India — expanding to a Worldwide circular economy model with real-time GPS pickup routing, digital godown manifests, and ESG carbon offset tracking."
         )
     }
 }

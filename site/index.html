@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EcoVision — Smart Waste Management &amp; Circular Economy</title>
+  <style>
+    :root {
+      --bg: #040814;
+      --surface: #0f172a;
+      --emerald: #10b981;
+      --emerald-dark: #059669;
+      --gold: #f59e0b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --border: rgba(255, 255, 255, 0.12);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top right, #064e3b 0%, var(--bg) 45%);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    header {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+    .brand { font-size: 1.4rem; font-weight: 800; color: var(--emerald); text-decoration: none; }
+    nav { display: flex; gap: 20px; flex-wrap: wrap; }
+    nav a { color: var(--muted); text-decoration: none; font-weight: 600; font-size: 0.95rem; }
+    nav a:hover { color: var(--emerald); }
+    .hero {
+      max-width: 1120px;
+      margin: 40px auto;
+      padding: 48px 24px;
+      text-align: center;
+    }
+    .pill {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.15);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      color: var(--emerald);
+      font-size: 0.85rem;
+      font-weight: 700;
+      margin-bottom: 18px;
+    }
+    h1 { font-size: clamp(2.1rem, 5vw, 3.4rem); font-weight: 900; margin-bottom: 16px; }
+    .subtitle { max-width: 700px; margin: 0 auto 30px; color: var(--muted); font-size: 1.1rem; }
+    .cta-row { display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--emerald), var(--emerald-dark));
+      color: #fff;
+      padding: 14px 28px;
+      border-radius: 999px;
+      font-weight: 700;
+      text-decoration: none;
+      box-shadow: 0 10px 25px rgba(16, 185, 129, 0.35);
+    }
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+      padding: 14px 26px;
+      border-radius: 999px;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--border);
+    }
+    .grid {
+      max-width: 1120px;
+      margin: 20px auto 64px;
+      padding: 0 24px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 22px;
+    }
+    .card h3 { color: var(--emerald); margin-bottom: 8px; font-size: 1.1rem; }
+    .card p { color: var(--muted); font-size: 0.94rem; }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 24px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    footer a { color: var(--emerald); text-decoration: none; margin: 0 10px; }
+  </style>
+</head>
+<body>
+  <header>
+    <a class="brand" href="index.html">EcoVision</a>
+    <nav>
+      <a href="index.html">Home</a>
+      <a href="faq.html">FAQ</a>
+      <a href="privacy.html">Privacy Policy</a>
+      <a href="terms.html">Terms &amp; Conditions</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="pill">Live in Kerala, India • Expanding Worldwide • From Team Alif</div>
+      <h1>Don't Just Classify Waste.<br />Price It and Move It.</h1>
+      <p class="subtitle">
+        EcoVision connects households, verified doorstep pickup agents, and certified B2B recycling companies
+        into one verified circular economy loop powered by AI Vision, live GPS tracking, and LeafCoin rewards.
+      </p>
+      <div class="cta-row">
+        <a class="btn-primary" href="https://github.com/nadeemmhdm/Eco-Vision/releases/latest/download/app-debug.apk">
+          Download Latest Android APK (v1.0.21)
+        </a>
+        <a class="btn-secondary" href="https://github.com/nadeemmhdm/Eco-Vision/releases">
+          View All Releases
+        </a>
+      </div>
+    </section>
+
+    <section class="grid">
+      <div class="card">
+        <h3>AI Waste Scanner &amp; DIY</h3>
+        <p>Scan scrap with AI Vision to check recyclability, estimated weight, live price per kg, and curated YouTube DIY upcycling ideas.</p>
+      </div>
+      <div class="card">
+        <h3>Scheduled Doorstep Pickups</h3>
+        <p>KYC-verified agents collect and weigh batches on certified physical scales with real-time Google Maps GPS tracking and 5:00 AM reminders.</p>
+      </div>
+      <div class="card">
+        <h3>LeafCoin Wallet &amp; Store</h3>
+        <p>Earn LeafCoins for every verified pickup, redeem for UPI cash or partner vouchers, and shop or sell upcycled crafts with verified buyer reviews.</p>
+      </div>
+      <div class="card">
+        <h3>B2B Godown &amp; Subscriptions</h3>
+        <p>Companies purchase pooled verified lots with digital manifests and ESG carbon offset reports, backed by Razorpay-secured plans.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>&copy; 2026 EcoVision • Built by Team Alif</p>
+    <p style="margin-top: 8px;">
+      <a href="privacy.html">Privacy Policy</a>
+      <a href="terms.html">Terms &amp; Conditions</a>
+      <a href="faq.html">FAQ</a>
+      <a href="https://github.com/nadeemmhdm/Eco-Vision">GitHub Repository</a>
+    </p>
+  </footer>
+</body>
+</html>

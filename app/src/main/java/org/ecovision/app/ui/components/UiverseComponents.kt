@@ -754,3 +754,156 @@ fun UiverseTruckSplashLoader(
         }
     }
 }
+
+/*
+ * From Uiverse.io by Yaya12085 - https://uiverse.io/Yaya12085/splendid-firefox-37
+ * MIT License, Copyright (c) Yaya12085 (Yaya Mohamed)
+ */
+@Composable
+fun UiversePlanCard(
+    title: String,
+    priceText: String,
+    periodText: String,
+    description: String,
+    features: List<String>,
+    buttonText: String,
+    isCurrentPlan: Boolean = false,
+    badgeText: String? = null,
+    onChoosePlan: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val outerBg = if (isDark) Slate900 else Color.White
+    val innerBg = if (isDark) Color(0xFF1E293B) else Color(0xFFECF0FF)
+    val pricingBg = if (isDark) Color(0xFF1E3A8A) else Color(0xFFBED6FB)
+    val pricingFg = if (isDark) Color(0xFFE0F2FE) else Color(0xFF425475)
+    val titleColor = if (isDark) Color.White else Color(0xFF425675)
+    val bodyColor = if (isDark) Slate300 else Color(0xFF697E91)
+    val ctaColor = if (isCurrentPlan) EcoEmerald600 else Color(0xFF6558D3)
+
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = outerBg,
+        shadowElevation = 8.dp,
+        border = androidx.compose.foundation.BorderStroke(
+            width = if (isCurrentPlan) 2.dp else 1.dp,
+            color = if (isCurrentPlan) EcoEmerald500 else Color(0xFF6558D3).copy(alpha = 0.25f)
+        )
+    ) {
+        Box(modifier = Modifier.padding(10.dp)) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = innerBg
+            ) {
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    // Top-right pricing pill
+                    Surface(
+                        color = pricingBg,
+                        shape = RoundedCornerShape(topStart = 999.dp, bottomStart = 999.dp, topEnd = 12.dp, bottomEnd = 0.dp),
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.Bottom
+                        ) {
+                            Text(
+                                text = priceText,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = pricingFg
+                            )
+                            if (periodText.isNotBlank()) {
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = periodText,
+                                    fontSize = 12.sp,
+                                    color = pricingFg.copy(alpha = 0.8f)
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 18.dp, top = 46.dp, bottom = 18.dp)
+                    ) {
+                        if (!badgeText.isNullOrBlank()) {
+                            StatusBadge(
+                                text = badgeText.uppercase(),
+                                color = if (isCurrentPlan) EcoEmerald500 else Color(0xFF6558D3)
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                        Text(
+                            text = title,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = titleColor
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = description,
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = bodyColor
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            features.forEach { feat ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF1FCAC5)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = feat,
+                                        fontSize = 13.sp,
+                                        color = bodyColor,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        Button(
+                            onClick = onChoosePlan,
+                            colors = ButtonDefaults.buttonColors(containerColor = ctaColor),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 46.dp)
+                        ) {
+                            Text(
+                                text = buttonText,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 15.sp,
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

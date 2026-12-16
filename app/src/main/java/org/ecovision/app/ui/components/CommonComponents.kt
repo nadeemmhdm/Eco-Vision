@@ -11,8 +11,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -1009,6 +1011,8 @@ fun Image3PickupLiveCard(
     vehiclePlate: String = "Pending",
     vehicleType: String = "Green Van",
     addressText: String? = null,
+    agentLat: Double? = null,
+    agentLng: Double? = null,
     onCallClick: () -> Unit = {},
     onChatClick: () -> Unit = {},
     onVerifyClick: () -> Unit = {},
@@ -1203,16 +1207,41 @@ fun Image3PickupLiveCard(
             }
         }
 
-        // 4. Native 60fps Animated Live Route Map Canvas (Zero WebView lag or blank tiles)
+        // 4. Real Google Maps Live Tracking WebView (with Canvas fallback when offline)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(164.dp)
+                .height(184.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(if (isDark) Color(0xFF0A1624) else Color(0xFFE7F2EC))
                 .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            val isOnline = org.ecovision.app.data.DeviceLocationHelper.isNetworkAvailable(context)
+            val destQuery = Uri.encode(addressText?.takeIf { it.isNotBlank() } ?: "Malappuram, Kerala")
+            val embedUrl = if (agentLat != null && agentLng != null) {
+                "https://maps.google.com/maps?saddr=$agentLat,$agentLng&daddr=$destQuery&output=embed"
+            } else {
+                "https://maps.google.com/maps?q=$destQuery&z=15&output=embed"
+            }
+            if (isOnline) {
+                androidx.compose.ui.viewinterop.AndroidView(
+                    factory = { ctx ->
+                        android.webkit.WebView(ctx).apply {
+                            settings.javaScriptEnabled = true
+                            settings.domStorageEnabled = true
+                            webViewClient = android.webkit.WebViewClient()
+                            loadUrl(embedUrl)
+                        }
+                    },
+                    update = { webView ->
+                        if (webView.url != embedUrl) {
+                            webView.loadUrl(embedUrl)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
                 val roadColor = if (isDark) Color(0xFF16273B) else Color(0xFFFFFFFF)
@@ -1290,6 +1319,7 @@ fun Image3PickupLiveCard(
                 drawCircle(Color.White, radius = 13.dp.toPx(), center = truckPos)
                 drawCircle(EcoEmerald600, radius = 10.dp.toPx(), center = truckPos)
             }
+            }
 
             // Top-Left Clean Route Status Pill
             Surface(
@@ -1326,7 +1356,12 @@ fun Image3PickupLiveCard(
                     .clip(RoundedCornerShape(999.dp))
                     .clickable {
                         try {
-                            val mapUri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=11.0570,76.0770&travelmode=driving")
+                            val dest = Uri.encode(addressText?.takeIf { it.isNotBlank() } ?: "Malappuram, Kerala")
+                            val mapUri = if (agentLat != null && agentLng != null) {
+                                Uri.parse("https://www.google.com/maps/dir/?api=1&origin=$agentLat,$agentLng&destination=$dest&travelmode=driving")
+                            } else {
+                                Uri.parse("https://www.google.com/maps/search/?api=1&query=$dest")
+                            }
                             context.startActivity(Intent(Intent.ACTION_VIEW, mapUri))
                         } catch (_: Exception) {
                             val webUri = Uri.parse("https://maps.google.com/?q=11.0570,76.0770")
@@ -2286,6 +2321,52 @@ fun ProofViewerDialog(
         }
     }
     var proofLoadError by remember(proofUrl) { mutableStateOf(false) }
+    var showFullScreenZoom by remember { mutableStateOf(false) }
+    var isDownloadingProof by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val dlScope = rememberCoroutineScope()
+
+    fun downloadProofImage() {
+        if (isDownloadingProof) return
+        isDownloadingProof = true
+        dlScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val bytes: ByteArray? = if (proofUrl.startsWith("data:image/") && proofUrl.contains("base64,")) {
+                    val b64 = proofUrl.substringAfter("base64,")
+                    android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                } else {
+                    java.net.URL(proofUrl).openStream().use { it.readBytes() }
+                }
+                if (bytes != null && bytes.isNotEmpty()) {
+                    val fileName = "EcoVision_KYC_${profile.username ?: profile.id.take(6)}_${System.currentTimeMillis()}.jpg"
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        val values = android.content.ContentValues().apply {
+                            put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                            put(android.provider.MediaStore.Downloads.MIME_TYPE, "image/jpeg")
+                            put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/EcoVision")
+                        }
+                        val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        if (uri != null) {
+                            ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        }
+                    } else {
+                        val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "EcoVision")
+                        if (!dir.exists()) dir.mkdirs()
+                        java.io.File(dir, fileName).writeBytes(bytes)
+                    }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        android.widget.Toast.makeText(ctx, "Proof saved to Downloads/EcoVision", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (_: Exception) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    android.widget.Toast.makeText(ctx, "Could not download proof image", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                isDownloadingProof = false
+            }
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2322,13 +2403,15 @@ fun ProofViewerDialog(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // High-Res Image Display Container
+                // High-Res Image Display Container (Click for Full-Screen Zoom)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(240.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
+                        .border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                        .clickable { showFullScreenZoom = true },
                     contentAlignment = Alignment.Center
                 ) {
                     if (decodedBase64Bitmap != null) {
@@ -2352,6 +2435,50 @@ fun ProofViewerDialog(
                             Spacer(modifier = Modifier.height(6.dp))
                             Text("Unable to load proof image", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                         }
+                    }
+
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.6f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.ZoomIn, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Tap to Zoom", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { showFullScreenZoom = true },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.Fullscreen, null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Full View", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = { downloadProofImage() },
+                        enabled = !isDownloadingProof,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(if (isDownloadingProof) "Saving..." else "Download", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     }
                 }
 
@@ -2432,6 +2559,90 @@ fun ProofViewerDialog(
             }
         }
     )
+
+    if (showFullScreenZoom) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showFullScreenZoom = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            var zoomScale by remember { mutableFloatStateOf(1f) }
+            var panOffset by remember { mutableStateOf(Offset.Zero) }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.96f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val newScale = (zoomScale * zoom).coerceIn(1f, 5f)
+                                zoomScale = newScale
+                                panOffset = if (newScale > 1f) panOffset + pan else Offset.Zero
+                            }
+                        }
+                        .graphicsLayer {
+                            scaleX = zoomScale
+                            scaleY = zoomScale
+                            translationX = panOffset.x
+                            translationY = panOffset.y
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (decodedBase64Bitmap != null) {
+                        androidx.compose.foundation.Image(
+                            bitmap = decodedBase64Bitmap,
+                            contentDescription = "Full Proof Document",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                    } else {
+                        AsyncImage(
+                            model = proofUrl,
+                            contentDescription = "Full Proof Document",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(16.dp)
+                        .align(Alignment.TopCenter),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(color = Color.Black.copy(alpha = 0.65f), shape = RoundedCornerShape(999.dp)) {
+                        Text(
+                            text = "Pinch to Zoom (${String.format(java.util.Locale.US, "%.1fx", zoomScale)})",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        IconButton(
+                            onClick = { downloadProofImage() },
+                            modifier = Modifier.clip(CircleShape).background(EcoEmerald600)
+                        ) {
+                            Icon(Icons.Default.Download, contentDescription = "Download", tint = Color.White)
+                        }
+                        IconButton(
+                            onClick = { showFullScreenZoom = false },
+                            modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.2f))
+                        ) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**

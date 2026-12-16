@@ -302,6 +302,42 @@ object SupabaseClient {
         }
     }
 
+    suspend fun uploadBitmapImage(bitmap: android.graphics.Bitmap, folder: String = "vouchers"): String? {
+        return withContext(Dispatchers.IO) {
+            try {
+                val maxDim = 800
+                val scale = minOf(1f, maxDim.toFloat() / maxOf(bitmap.width, bitmap.height).coerceAtLeast(1))
+                val targetW = (bitmap.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (bitmap.height * scale).toInt().coerceAtLeast(1)
+                val scaled = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bitmap, targetW, targetH, true) else bitmap
+                val bytes = java.io.ByteArrayOutputStream().use { out ->
+                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, out)
+                    out.toByteArray()
+                }
+                val fileName = "${folder}_${UUID.randomUUID()}.jpg"
+                val storageUrl = "$BASE_URL/storage/v1/object/ecovision-media/$folder/$fileName"
+                val uploadedOk = try {
+                    val resp = httpClient.post(storageUrl) {
+                        supabaseHeaders()
+                        contentType(ContentType.Image.JPEG)
+                        setBody(bytes)
+                    }
+                    resp.status.value in 200..299
+                } catch (_: Exception) {
+                    false
+                }
+                if (uploadedOk) {
+                    "$BASE_URL/storage/v1/object/public/ecovision-media/$folder/$fileName"
+                } else {
+                    val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    "data:image/jpeg;base64,$b64"
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     // --- Auth & Profiles ---
     suspend fun findProfileById(id: String, forceRefresh: Boolean = false): Profile? {
         if (id.isBlank()) return null
@@ -1974,6 +2010,7 @@ object SupabaseClient {
                 supabaseHeaders()
                 parameter("reason", "eq.$reasonTag")
                 parameter("order", "created_at.desc")
+                parameter("limit", "150")
             }
             if (resp.ensureOk("fetchBridgeRows.$reasonTag")) {
                 resp.body<List<AgentReport>>()
@@ -1992,6 +2029,11 @@ object SupabaseClient {
         userId: String? = null,
         agentId: String? = null
     ): Boolean {
+        val safeStatus = when (status.lowercase()) {
+            "pending", "investigating", "resolved" -> status.lowercase()
+            "inactive", "disabled", "cancelled", "expired" -> "resolved"
+            else -> "pending"
+        }
         return try {
             val patchResp = httpClient.patch("$REST_URL/agent_reports") {
                 supabaseHeaders(preferReturn = true)
@@ -1999,7 +2041,7 @@ object SupabaseClient {
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject {
                     put("details", detailsJson)
-                    put("status", status)
+                    put("status", safeStatus)
                 })
             }
             if (patchResp.ensureOk("upsertBridgeRow.patch.$reasonTag")) {
@@ -2013,7 +2055,7 @@ object SupabaseClient {
                 put("agent_id", aid)
                 put("reason", reasonTag)
                 put("details", detailsJson)
-                put("status", status)
+                put("status", safeStatus)
             }
             val postResp = httpClient.post("$REST_URL/agent_reports") {
                 supabaseHeaders()
@@ -2030,7 +2072,7 @@ object SupabaseClient {
                 put("agent_id", remoteAid)
                 put("reason", reasonTag)
                 put("details", detailsJson)
-                put("status", status)
+                put("status", safeStatus)
             }
             val retryResp = httpClient.post("$REST_URL/agent_reports") {
                 supabaseHeaders()
@@ -3036,5 +3078,489 @@ object SupabaseClient {
 
         return if (roleFilter == null || roleFilter == "admin") combined
         else combined.filter { it.targetRole == "all" || it.targetRole == roleFilter }
+    }
+
+    // --- Shake-to-Report App Issues ---
+    suspend fun submitIssueReport(report: AppIssueReport): Boolean {
+        val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
+        val enriched = report.copy(
+            id = report.id.ifBlank { UUID.randomUUID().toString() },
+            createdAt = report.createdAt ?: now
+        )
+        val cached = try {
+            cachePrefs.getString("cached_issue_reports", null)?.let {
+                cacheJson.decodeFromString<List<AppIssueReport>>(it)
+            }?.toMutableList() ?: mutableListOf()
+        } catch (_: Exception) { mutableListOf() }
+        cached.removeAll { it.id == enriched.id }
+        cached.add(0, enriched)
+        try { cachePrefs.edit().putString("cached_issue_reports", cacheJson.encodeToString(cached)).apply() } catch (_: Exception) {}
+        return upsertBridgeRow(
+            id = enriched.id,
+            reasonTag = "__sys_issue_report__",
+            detailsJson = cacheJson.encodeToString(enriched),
+            status = enriched.status,
+            userId = enriched.userId
+        )
+    }
+
+    suspend fun getIssueReports(): List<AppIssueReport> {
+        val remote = fetchBridgeRows("__sys_issue_report__").mapNotNull { row ->
+            try { cacheJson.decodeFromString<AppIssueReport>(row.details) } catch (_: Exception) { null }
+        }
+        val cached = try {
+            cachePrefs.getString("cached_issue_reports", null)?.let {
+                cacheJson.decodeFromString<List<AppIssueReport>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+        val merged = (remote + cached)
+            .distinctBy { it.id }
+            .sortedByDescending { it.createdAt ?: "" }
+        if (merged.isNotEmpty()) {
+            try { cachePrefs.edit().putString("cached_issue_reports", cacheJson.encodeToString(merged)).apply() } catch (_: Exception) {}
+        }
+        return merged
+    }
+
+    // --- Agent Pickup Scheduling ---
+    suspend fun updatePickupSchedule(requestId: String, scheduledDate: String, scheduledTimeSlot: String): Boolean {
+        val all = mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()).toMutableList()
+        val idx = all.indexOfFirst { it.id == requestId }
+        if (idx != -1) {
+            all[idx] = all[idx].copy(scheduledDate = scheduledDate, scheduledTimeSlot = scheduledTimeSlot)
+            inMemoryPickupRequests.clear()
+            inMemoryPickupRequests.addAll(all)
+            savePickupRequestsCache(all)
+        }
+        val payload = buildJsonObject {
+            put("request_id", requestId)
+            put("scheduled_date", scheduledDate)
+            put("scheduled_time_slot", scheduledTimeSlot)
+        }.toString()
+        val bridgeOk = upsertBridgeRow(
+            id = UUID.nameUUIDFromBytes("sched_$requestId".toByteArray()).toString(),
+            reasonTag = "__sys_pickup_schedule__",
+            detailsJson = payload,
+            status = "scheduled"
+        )
+        try {
+            httpClient.patch("$REST_URL/pickup_requests") {
+                supabaseHeaders()
+                parameter("id", "eq.$requestId")
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("scheduled_date", scheduledDate)
+                    put("scheduled_time_slot", scheduledTimeSlot)
+                })
+            }
+        } catch (_: Exception) {}
+        return bridgeOk || idx != -1
+    }
+
+    suspend fun getPickupSchedulesMap(): Map<String, Pair<String, String>> {
+        val rows = fetchBridgeRows("__sys_pickup_schedule__")
+        val map = mutableMapOf<String, Pair<String, String>>()
+        rows.forEach { row ->
+            try {
+                val obj = jsonConfig.parseToJsonElement(row.details).jsonObject
+                val reqId = obj["request_id"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                val d = obj["scheduled_date"]?.jsonPrimitive?.contentOrNull ?: return@forEach
+                val t = obj["scheduled_time_slot"]?.jsonPrimitive?.contentOrNull ?: "09:00 AM"
+                map[reqId] = d to t
+            } catch (_: Exception) {}
+        }
+        return map
+    }
+
+    // --- Subscriptions, Plans, Payments & Razorpay ---
+    fun defaultSubscriptionPlans(): List<SubscriptionPlan> = listOf(
+        SubscriptionPlan(
+            id = "eco_free",
+            code = "eco_free",
+            name = "Eco Free",
+            targetRole = "user",
+            badge = "Default plan",
+            description = "Essential waste selling, Virtual Bin, pickups & Leaf Coins.",
+            monthlyPriceInr = 0.0,
+            yearlyPriceInr = 0.0,
+            features = listOf(
+                "Unlimited basic waste scanning",
+                "Virtual Bin",
+                "Regular doorstep pickup requests",
+                "Waste selling and cash collection",
+                "Leaf Coins rewards",
+                "Basic marketplace access"
+            ),
+            featureLimits = mapOf("household_profiles" to 1, "analytics" to 0, "export" to 0),
+            isDefault = true,
+            sortOrder = 1
+        ),
+        SubscriptionPlan(
+            id = "eco_plus",
+            code = "eco_plus",
+            name = "Eco Plus",
+            targetRole = "user",
+            badge = "Optional premium",
+            description = "Suggested introductory price • Deeper recycling insights & coin boost.",
+            monthlyPriceInr = 49.0,
+            yearlyPriceInr = 490.0,
+            features = listOf(
+                "Advanced waste analytics",
+                "Personal recycling impact reports",
+                "Premium upcycling recommendations",
+                "Extra Leaf Coin reward multiplier",
+                "Priority customer support",
+                "Recycling history export"
+            ),
+            featureLimits = mapOf("household_profiles" to 1, "analytics" to 1, "export" to 1),
+            sortOrder = 2
+        ),
+        SubscriptionPlan(
+            id = "eco_family",
+            code = "eco_family",
+            name = "Eco Family",
+            targetRole = "user",
+            badge = "Family",
+            description = "Suggested introductory price • Shared household circular economy suite.",
+            monthlyPriceInr = 99.0,
+            yearlyPriceInr = 990.0,
+            features = listOf(
+                "Multiple household profiles",
+                "Family recycling dashboard",
+                "Combined waste statistics",
+                "Monthly sustainability report",
+                "Family reward tracking"
+            ),
+            featureLimits = mapOf("household_profiles" to 5, "analytics" to 1, "export" to 1),
+            sortOrder = 3
+        ),
+        SubscriptionPlan(
+            id = "buyer_starter",
+            code = "buyer_starter",
+            name = "Buyer Starter",
+            targetRole = "company",
+            badge = "Entry plan",
+            description = "Company registration, GST/KYC & basic verified stock browsing.",
+            monthlyPriceInr = 0.0,
+            yearlyPriceInr = 0.0,
+            features = listOf(
+                "Company registration",
+                "GST/KYC verification",
+                "Limited verified stock browsing",
+                "Basic material categories",
+                "Limited bulk orders",
+                "Basic purchase history"
+            ),
+            featureLimits = mapOf("bulk_orders_per_month" to 3, "esg_reports" to 0, "branches" to 1),
+            isDefault = true,
+            sortOrder = 1
+        ),
+        SubscriptionPlan(
+            id = "buyer_pro",
+            code = "buyer_pro",
+            name = "Buyer Pro",
+            targetRole = "company",
+            badge = "Recommended",
+            description = "Full verified godown feed, pooling, manifests & ESG reporting.",
+            monthlyPriceInr = 1499.0,
+            yearlyPriceInr = 14990.0,
+            features = listOf(
+                "Full verified godown stock feed",
+                "Advanced material filters",
+                "Bulk purchasing",
+                "Multiple-household stock pooling",
+                "Purchase analytics",
+                "Downloadable invoices and manifests",
+                "ESG impact reports",
+                "Priority support"
+            ),
+            featureLimits = mapOf("bulk_orders_per_month" to 100, "esg_reports" to 1, "branches" to 1),
+            sortOrder = 2
+        ),
+        SubscriptionPlan(
+            id = "enterprise_buyer",
+            code = "enterprise_buyer",
+            name = "Enterprise Buyer",
+            targetRole = "company",
+            badge = "Enterprise",
+            description = "Multi-branch procurement, API integration & dedicated support.",
+            monthlyPriceInr = 4999.0,
+            yearlyPriceInr = 49990.0,
+            features = listOf(
+                "All Pro features",
+                "Multiple company branches",
+                "Multiple authorized employees",
+                "Advanced procurement analytics",
+                "Custom sourcing requirements",
+                "API integration",
+                "Custom ESG reports",
+                "Dedicated account support"
+            ),
+            featureLimits = mapOf("bulk_orders_per_month" to 9999, "esg_reports" to 1, "branches" to 25),
+            sortOrder = 3
+        )
+    )
+
+    suspend fun getSubscriptionPlans(): List<SubscriptionPlan> {
+        val bridgePlans = fetchBridgeRows("__sys_sub_plan__").mapNotNull { row ->
+            try { cacheJson.decodeFromString<SubscriptionPlan>(row.details) } catch (_: Exception) { null }
+        }
+        val nativePlans = try {
+            val resp = httpClient.get("$REST_URL/subscription_plans") {
+                supabaseHeaders()
+                parameter("order", "sort_order.asc")
+            }
+            if (resp.ensureOk("getSubscriptionPlans")) resp.body<List<SubscriptionPlan>>() else emptyList()
+        } catch (_: Exception) { emptyList() }
+        val cached = try {
+            cachePrefs.getString("cached_sub_plans", null)?.let {
+                cacheJson.decodeFromString<List<SubscriptionPlan>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+
+        val merged = (bridgePlans + nativePlans + cached + defaultSubscriptionPlans())
+            .distinctBy { it.id }
+            .sortedWith(compareBy({ it.targetRole }, { it.sortOrder }))
+        try { cachePrefs.edit().putString("cached_sub_plans", cacheJson.encodeToString(merged)).apply() } catch (_: Exception) {}
+        return merged
+    }
+
+    suspend fun saveSubscriptionPlan(plan: SubscriptionPlan): Boolean {
+        val current = getSubscriptionPlans().toMutableList()
+        current.removeAll { it.id == plan.id }
+        current.add(plan)
+        try { cachePrefs.edit().putString("cached_sub_plans", cacheJson.encodeToString(current)).apply() } catch (_: Exception) {}
+        return upsertBridgeRow(
+            id = UUID.nameUUIDFromBytes("plan_${plan.id}".toByteArray()).toString(),
+            reasonTag = "__sys_sub_plan__",
+            detailsJson = cacheJson.encodeToString(plan),
+            status = if (plan.isActive) "active" else "disabled"
+        )
+    }
+
+    suspend fun deleteSubscriptionPlan(plan: SubscriptionPlan): Boolean {
+        return saveSubscriptionPlan(plan.copy(isActive = false))
+    }
+
+    suspend fun getActiveSubscription(subscriberId: String, role: String): ActiveSubscription? {
+        val all = getAllSubscriptions()
+        val found = all.firstOrNull { it.subscriberId == subscriberId && it.subscriberRole == role }
+        if (found != null) {
+            SessionManager.setActiveSubscription(found)
+        }
+        return found
+    }
+
+    suspend fun getAllSubscriptions(): List<ActiveSubscription> {
+        val bridgeSubs = fetchBridgeRows("__sys_sub_active__").mapNotNull { row ->
+            try { cacheJson.decodeFromString<ActiveSubscription>(row.details) } catch (_: Exception) { null }
+        }
+        val cached = try {
+            cachePrefs.getString("cached_all_subs", null)?.let {
+                cacheJson.decodeFromString<List<ActiveSubscription>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+        val merged = (bridgeSubs + cached).distinctBy { "${it.subscriberId}_${it.subscriberRole}" }
+        if (merged.isNotEmpty()) {
+            try { cachePrefs.edit().putString("cached_all_subs", cacheJson.encodeToString(merged)).apply() } catch (_: Exception) {}
+        }
+        return merged
+    }
+
+    suspend fun activateSubscription(sub: ActiveSubscription): Boolean {
+        val all = getAllSubscriptions().toMutableList()
+        all.removeAll { it.subscriberId == sub.subscriberId && it.subscriberRole == sub.subscriberRole }
+        all.add(0, sub)
+        try { cachePrefs.edit().putString("cached_all_subs", cacheJson.encodeToString(all)).apply() } catch (_: Exception) {}
+        if (SessionManager.currentProfile.value?.id == sub.subscriberId) {
+            SessionManager.setActiveSubscription(sub)
+        }
+        return upsertBridgeRow(
+            id = UUID.nameUUIDFromBytes("sub_${sub.subscriberId}_${sub.subscriberRole}".toByteArray()).toString(),
+            reasonTag = "__sys_sub_active__",
+            detailsJson = cacheJson.encodeToString(sub),
+            status = sub.status,
+            userId = sub.subscriberId
+        )
+    }
+
+    suspend fun getSubscriptionPayments(subscriberId: String? = null): List<SubscriptionPayment> {
+        val bridge = fetchBridgeRows("__sys_sub_payment__").mapNotNull { row ->
+            try { cacheJson.decodeFromString<SubscriptionPayment>(row.details) } catch (_: Exception) { null }
+        }
+        val cached = try {
+            cachePrefs.getString("cached_sub_payments", null)?.let {
+                cacheJson.decodeFromString<List<SubscriptionPayment>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+        val merged = (bridge + cached).distinctBy { it.id }.sortedByDescending { it.createdAt ?: "" }
+        if (merged.isNotEmpty()) {
+            try { cachePrefs.edit().putString("cached_sub_payments", cacheJson.encodeToString(merged)).apply() } catch (_: Exception) {}
+        }
+        return if (subscriberId != null) merged.filter { it.subscriberId == subscriberId } else merged
+    }
+
+    suspend fun recordSubscriptionPayment(payment: SubscriptionPayment): Boolean {
+        val all = getSubscriptionPayments().toMutableList()
+        all.removeAll { it.id == payment.id }
+        all.add(0, payment)
+        try { cachePrefs.edit().putString("cached_sub_payments", cacheJson.encodeToString(all)).apply() } catch (_: Exception) {}
+        return upsertBridgeRow(
+            id = payment.id,
+            reasonTag = "__sys_sub_payment__",
+            detailsJson = cacheJson.encodeToString(payment),
+            status = payment.status,
+            userId = payment.subscriberId
+        )
+    }
+
+    suspend fun getPlatformCommissionConfig(): PlatformCommissionConfig {
+        val rows = fetchBridgeRows("__sys_commission_cfg__")
+        val remote = rows.firstOrNull()?.let {
+            try { cacheJson.decodeFromString<PlatformCommissionConfig>(it.details) } catch (_: Exception) { null }
+        }
+        if (remote != null) {
+            try { cachePrefs.edit().putString("cached_commission_cfg", cacheJson.encodeToString(remote)).apply() } catch (_: Exception) {}
+            return remote
+        }
+        return try {
+            cachePrefs.getString("cached_commission_cfg", null)?.let {
+                cacheJson.decodeFromString<PlatformCommissionConfig>(it)
+            } ?: PlatformCommissionConfig()
+        } catch (_: Exception) { PlatformCommissionConfig() }
+    }
+
+    suspend fun savePlatformCommissionConfig(cfg: PlatformCommissionConfig): Boolean {
+        try { cachePrefs.edit().putString("cached_commission_cfg", cacheJson.encodeToString(cfg)).apply() } catch (_: Exception) {}
+        return upsertBridgeRow(
+            id = UUID.nameUUIDFromBytes("platform_commission_default".toByteArray()).toString(),
+            reasonTag = "__sys_commission_cfg__",
+            detailsJson = cacheJson.encodeToString(cfg),
+            status = "active"
+        )
+    }
+
+    suspend fun submitEnterpriseEnquiry(enquiry: EnterpriseEnquiry): Boolean {
+        val cached = getEnterpriseEnquiries().toMutableList()
+        cached.add(0, enquiry)
+        try { cachePrefs.edit().putString("cached_ent_enquiries", cacheJson.encodeToString(cached)).apply() } catch (_: Exception) {}
+        return upsertBridgeRow(
+            id = enquiry.id,
+            reasonTag = "__sys_ent_enquiry__",
+            detailsJson = cacheJson.encodeToString(enquiry),
+            status = enquiry.status,
+            userId = enquiry.companyId
+        )
+    }
+
+    suspend fun getEnterpriseEnquiries(): List<EnterpriseEnquiry> {
+        val bridge = fetchBridgeRows("__sys_ent_enquiry__").mapNotNull { row ->
+            try { cacheJson.decodeFromString<EnterpriseEnquiry>(row.details) } catch (_: Exception) { null }
+        }
+        val cached = try {
+            cachePrefs.getString("cached_ent_enquiries", null)?.let {
+                cacheJson.decodeFromString<List<EnterpriseEnquiry>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+        return (bridge + cached).distinctBy { it.id }.sortedByDescending { it.createdAt ?: "" }
+    }
+
+    suspend fun createRazorpayOrder(
+        amountPaise: Int,
+        currency: String = "INR",
+        receipt: String,
+        subscriberId: String,
+        subscriberRole: String,
+        planId: String
+    ): Triple<String?, String?, String?> {
+        return try {
+            val resp = httpClient.post("$BASE_URL/functions/v1/create-razorpay-order") {
+                supabaseHeaders()
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("amount", amountPaise)
+                    put("currency", currency)
+                    put("receipt", receipt)
+                    put("subscriber_id", subscriberId)
+                    put("subscriber_role", subscriberRole)
+                    put("plan_id", planId)
+                })
+            }
+            if (resp.status.value in 200..299) {
+                val obj = jsonConfig.parseToJsonElement(resp.bodyAsText()).jsonObject
+                Triple(
+                    obj["order_id"]?.jsonPrimitive?.contentOrNull,
+                    obj["key_id"]?.jsonPrimitive?.contentOrNull,
+                    null
+                )
+            } else {
+                Triple(null, null, "Order creation failed (${resp.status.value})")
+            }
+        } catch (e: Exception) {
+            Triple(null, null, e.message ?: "Network error")
+        }
+    }
+
+    suspend fun verifyRazorpayPayment(
+        orderId: String,
+        paymentId: String,
+        signature: String,
+        subscriberId: String,
+        subscriberRole: String,
+        planId: String,
+        billingCycle: String = "monthly"
+    ): Boolean {
+        return try {
+            val resp = httpClient.post("$BASE_URL/functions/v1/verify-razorpay-payment") {
+                supabaseHeaders()
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("razorpay_order_id", orderId)
+                    put("razorpay_payment_id", paymentId)
+                    put("razorpay_signature", signature)
+                    put("subscriber_id", subscriberId)
+                    put("subscriber_role", subscriberRole)
+                    put("plan_id", planId)
+                    put("billing_cycle", billingCycle)
+                })
+            }
+            if (resp.status.value in 200..299) {
+                val obj = jsonConfig.parseToJsonElement(resp.bodyAsText()).jsonObject
+                obj["verified"]?.jsonPrimitive?.booleanOrNull == true
+            } else {
+                false
+            }
+    // --- Live Agent GPS Tracking ---
+    suspend fun updateAgentLiveLocation(agentId: String, lat: Double, lng: Double): Boolean {
+        val payload = buildJsonObject {
+            put("agent_id", agentId)
+            put("lat", lat)
+            put("lng", lng)
+            put("updated_at", System.currentTimeMillis())
+        }.toString()
+        return upsertBridgeRow(
+            id = UUID.nameUUIDFromBytes("gps_$agentId".toByteArray()).toString(),
+            reasonTag = "__sys_agent_gps__",
+            detailsJson = payload,
+            status = "active",
+            agentId = agentId
+        )
+    }
+
+    suspend fun getAgentLiveLocation(agentId: String): Pair<Double, Double>? {
+        val rows = fetchBridgeRows("__sys_agent_gps__")
+        rows.forEach { row ->
+            try {
+                val obj = jsonConfig.parseToJsonElement(row.details).jsonObject
+                if (obj["agent_id"]?.jsonPrimitive?.contentOrNull == agentId) {
+                    val lat = obj["lat"]?.jsonPrimitive?.doubleOrNull ?: return@forEach
+                    val lng = obj["lng"]?.jsonPrimitive?.doubleOrNull ?: return@forEach
+                    return lat to lng
+                }
+            } catch (_: Exception) {}
+        }
+        return null
     }
 }

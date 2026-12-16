@@ -60,11 +60,18 @@ fun MarketplaceScreen(
 
     fun refresh() {
         scope.launch {
-            products = SupabaseClient.getMarketplaceProducts()
-            bargainOffers = SupabaseClient.getBargainOffers()
-            productLikes = SupabaseClient.getProductLikes()
-            productReviews = SupabaseClient.getProductReviews()
-            allOrders = SupabaseClient.getAllMarketplaceOrders()
+            kotlinx.coroutines.coroutineScope {
+                val pDef = kotlinx.coroutines.async { SupabaseClient.getMarketplaceProducts() }
+                val bDef = kotlinx.coroutines.async { SupabaseClient.getBargainOffers() }
+                val lDef = kotlinx.coroutines.async { SupabaseClient.getProductLikes() }
+                val rDef = kotlinx.coroutines.async { SupabaseClient.getProductReviews() }
+                val oDef = kotlinx.coroutines.async { SupabaseClient.getAllMarketplaceOrders() }
+                products = pDef.await()
+                bargainOffers = bDef.await()
+                productLikes = lDef.await()
+                productReviews = rDef.await()
+                allOrders = oDef.await()
+            }
             isLoading = false
         }
     }

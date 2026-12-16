@@ -2,6 +2,11 @@ package org.ecovision.app
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -48,7 +53,9 @@ import org.ecovision.app.ui.screens.maintenance.MaintenanceScreen
 import org.ecovision.app.ui.screens.profile.ProfileScreen
 import org.ecovision.app.ui.screens.settings.*
 import org.ecovision.app.ui.screens.splash.SplashScreen
+import org.ecovision.app.ui.screens.subscription.SubscriptionHubScreen
 import org.ecovision.app.ui.screens.user.*
+import kotlin.math.sqrt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -84,6 +91,42 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
     val notifications by SessionManager.notifications.collectAsState()
     val showNotificationsInbox by SessionManager.showNotificationsInbox.collectAsState()
     val scope = rememberCoroutineScope()
+
+    // Shake-to-Report App Issue (active for signed-in accounts only)
+    var showShakeReportDialog by remember { mutableStateOf(false) }
+    var shakeCategory by remember { mutableStateOf("UI / Bug") }
+    var shakeDescription by remember { mutableStateOf("") }
+    var isSubmittingReport by remember { mutableStateOf(false) }
+
+    DisposableEffect(profile?.id) {
+        if (profile == null) {
+            onDispose {}
+        } else {
+            val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            val accel = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+            var lastShakeMs = 0L
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    val x = event.values[0]
+                    val y = event.values[1]
+                    val z = event.values[2]
+                    val gForce = sqrt((x * x + y * y + z * z).toDouble()) / SensorManager.GRAVITY_EARTH
+                    val now = System.currentTimeMillis()
+                    if (gForce > 2.45 && (now - lastShakeMs) > 2500L && !showShakeReportDialog) {
+                        lastShakeMs = now
+                        showShakeReportDialog = true
+                    }
+                }
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+            }
+            if (accel != null) {
+                sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
+            }
+            onDispose {
+                sensorManager?.unregisterListener(listener)
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         if (!SessionManager.isInitialized.value) {
@@ -271,7 +314,15 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
                         currentRoute = currentRoute,
                         role = profile?.role,
                         onNavigate = { targetRoute ->
-                            if (currentRoute != targetRoute) {
+                            if (targetRoute == roleHomeRoute) {
+                                val popped = navController.popBackStack(roleHomeRoute, inclusive = false)
+                                if (!popped) {
+                                    navController.navigate(roleHomeRoute) {
+                                        popUpTo(0) { inclusive = true }
+                                        launchSingleTop = true
+                                    }
+                                }
+                            } else if (currentRoute != targetRoute) {
                                 navController.navigate(targetRoute) {
                                     popUpTo(roleHomeRoute) {
                                         saveState = true
@@ -388,7 +439,8 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
                             onNavigateToMarketplace = { navController.navigate(Screen.Marketplace.route) },
                             onNavigateToWallet = { navController.navigate(Screen.LeafCoins.route) },
                             onNavigateToDoorstep = { id -> navController.navigate(Screen.DoorstepVerification.createRoute(id)) },
-                            onNavigateToRate = { id -> navController.navigate(Screen.RateAgent.createRoute(id)) }
+                            onNavigateToRate = { id -> navController.navigate(Screen.RateAgent.createRoute(id)) },
+                            onNavigateToSubscriptions = { navController.navigate(Screen.UserSubscriptions.route) }
                         )
                     }
                     composable(Screen.AiScan.route) {
@@ -539,7 +591,8 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
                         }
                         CompanyDashboardScreen(
                             onNavigateToOrders = { navController.navigate(Screen.CompanyOrders.route) },
-                            onNavigateToEsg = { navController.navigate(Screen.CompanyEsg.route) }
+                            onNavigateToEsg = { navController.navigate(Screen.CompanyEsg.route) },
+                            onNavigateToSubscriptions = { navController.navigate(Screen.CompanySubscriptions.route) }
                         )
                     }
                     composable(Screen.CompanyOrders.route) {
@@ -567,7 +620,9 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
                             onNavigateToUsers = { navController.navigate(Screen.AdminUsers.route) },
                             onNavigateToVouchers = { navController.navigate(Screen.AdminVouchers.route) },
                             onNavigateToPayouts = { navController.navigate(Screen.AdminPayouts.route) },
-                            onNavigateToAlertsSystem = { navController.navigate(Screen.AdminAlertsSystem.route) }
+                            onNavigateToAlertsSystem = { navController.navigate(Screen.AdminAlertsSystem.route) },
+                            onNavigateToSubscriptions = { navController.navigate(Screen.AdminSubscriptions.route) },
+                            onNavigateToIssueReports = { navController.navigate(Screen.AdminIssueReports.route) }
                         )
                     }
                     composable(Screen.AdminUsers.route) {
@@ -581,6 +636,24 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
                     }
                     composable(Screen.AdminAlertsSystem.route) {
                         AdminAlertsSystemScreen(onBack = { navController.popBackStack() })
+                    }
+                    composable(Screen.AdminSubscriptions.route) {
+                        AdminSubscriptionsScreen(onBack = { navController.popBackStack() })
+                    }
+                    composable(Screen.AdminIssueReports.route) {
+                        AdminIssueReportsScreen(onBack = { navController.popBackStack() })
+                    }
+                    composable(Screen.UserSubscriptions.route) {
+                        SubscriptionHubScreen(
+                            roleMode = "user",
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+                    composable(Screen.CompanySubscriptions.route) {
+                        SubscriptionHubScreen(
+                            roleMode = "company",
+                            onBack = { navController.popBackStack() }
+                        )
                     }
 
                     composable(Screen.Settings.route) {
@@ -646,6 +719,73 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
                 notifications = notifications,
                 onMarkAllRead = { SessionManager.markAllNotificationsRead(context) },
                 onDismiss = { SessionManager.closeNotificationsInbox() }
+            )
+        }
+
+        if (showShakeReportDialog && profile != null) {
+            AlertDialog(
+                onDismissRequest = { showShakeReportDialog = false },
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = { Text("Report App Issue", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Shake detected! Describe the issue so Admin can inspect it with your account details.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("UI / Bug", "Pickup", "Payment").forEach { cat ->
+                                FilterChip(
+                                    selected = shakeCategory == cat,
+                                    onClick = { shakeCategory = cat },
+                                    label = { Text(cat, fontSize = 11.sp) }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = shakeDescription,
+                            onValueChange = { shakeDescription = it },
+                            label = { Text("What went wrong? *") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !isSubmittingReport && shakeDescription.isNotBlank(),
+                        onClick = {
+                            val user = profile ?: return@Button
+                            scope.launch {
+                                isSubmittingReport = true
+                                SupabaseClient.submitIssueReport(
+                                    org.ecovision.app.data.AppIssueReport(
+                                        id = java.util.UUID.randomUUID().toString(),
+                                        userId = user.id,
+                                        userName = user.fullName,
+                                        userUsername = user.username,
+                                        userMobile = user.mobile,
+                                        userRole = user.role,
+                                        userDistrict = user.district,
+                                        userKycStatus = user.kycStatus,
+                                        category = shakeCategory,
+                                        description = shakeDescription.trim(),
+                                        route = currentRoute ?: ""
+                                    )
+                                )
+                                isSubmittingReport = false
+                                shakeDescription = ""
+                                showShakeReportDialog = false
+                                SessionManager.showPopup("Issue Reported ✓", "Sent to Admin with your account details.", PopupType.SUCCESS)
+                            }
+                        }
+                    ) {
+                        Text(if (isSubmittingReport) "Sending..." else "Submit Report")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showShakeReportDialog = false }) { Text("Cancel") }
+                }
             )
         }
     }

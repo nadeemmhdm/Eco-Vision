@@ -35,7 +35,8 @@ import org.ecovision.app.ui.components.*
 @Composable
 fun CompanyDashboardScreen(
     onNavigateToOrders: () -> Unit = {},
-    onNavigateToEsg: () -> Unit = {}
+    onNavigateToEsg: () -> Unit = {},
+    onNavigateToSubscriptions: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val profile by SessionManager.currentProfile.collectAsState()
@@ -187,6 +188,23 @@ fun CompanyDashboardScreen(
                                 Text("ESG Credits", fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                                 Text("${totalCo2Saved.toInt()} kg CO₂", fontSize = 10.sp, color = EcoEmerald500, maxLines = 1)
                             }
+                        }
+                    }
+                }
+            }
+
+            item {
+                if (!SessionManager.hasPaidSubscription()) {
+                    org.ecovision.app.ui.screens.subscription.LockedFeatureGateCard(
+                        featureTitle = "Buyer Pro Analytics, Pooled Lots & ESG Manifests",
+                        requiredPlanName = "Buyer Pro (₹1,499/mo)",
+                        onUpgradeClick = onNavigateToSubscriptions
+                    )
+                } else {
+                    GlassCard(modifier = Modifier.clickable { onNavigateToSubscriptions() }) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text("Company Subscription: Active ✓", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = EcoEmerald500)
+                            Text("Manage →", fontSize = 12.sp, color = TechBlue, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

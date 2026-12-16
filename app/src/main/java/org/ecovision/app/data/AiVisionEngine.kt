@@ -3,7 +3,9 @@ package org.ecovision.app.data
 import android.util.Base64
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.request.get
 import io.ktor.client.request.header
+import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
@@ -20,6 +22,51 @@ object AiVisionEngine {
 
     private const val DEFAULT_GATEWAY_URL = "https://ai-gateway-platform.mhdysn313.workers.dev/v1/chat/completions"
     private const val DEFAULT_API_KEY = "app_NftMOURzTebhtIAhgz_gLeOZPGEOHqXB"
+
+    suspend fun fetchLiveUpcycleVideos(
+        googleApiKey: String?,
+        wasteName: String,
+        material: String,
+        categoryId: String
+    ): List<YouTubeUpcycleVideo> {
+        val cleanKey = googleApiKey?.trim().orEmpty()
+        if (cleanKey.isNotBlank() && cleanKey.startsWith("AIza")) {
+            try {
+                val query = "DIY upcycle $wasteName $material craft reuse"
+                val resp = httpClient.get("https://www.googleapis.com/youtube/v3/search") {
+                    parameter("part", "snippet")
+                    parameter("type", "video")
+                    parameter("maxResults", "5")
+                    parameter("q", query)
+                    parameter("key", cleanKey)
+                }
+                if (resp.status.value in 200..299) {
+                    val root = jsonParser.parseToJsonElement(resp.bodyAsText()).jsonObject
+                    val items = root["items"]?.jsonArray ?: JsonArray(emptyList())
+                    val liveList = items.mapNotNull { elem ->
+                        val obj = elem.jsonObject
+                        val vidId = obj["id"]?.jsonObject?.get("videoId")?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                        val snippet = obj["snippet"]?.jsonObject ?: return@mapNotNull null
+                        val title = snippet["title"]?.jsonPrimitive?.contentOrNull ?: "DIY Upcycle"
+                        val channel = snippet["channelTitle"]?.jsonPrimitive?.contentOrNull ?: "YouTube Creator"
+                        val desc = snippet["description"]?.jsonPrimitive?.contentOrNull ?: ""
+                        val thumb = snippet["thumbnails"]?.jsonObject?.get("high")?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+                            ?: "https://img.youtube.com/vi/$vidId/hqdefault.jpg"
+                        YouTubeUpcycleVideo(
+                            title = title,
+                            channel = channel,
+                            videoId = vidId,
+                            duration = "DIY",
+                            thumbnailUrl = thumb,
+                            description = desc
+                        )
+                    }
+                    if (liveList.isNotEmpty()) return liveList
+                }
+            } catch (_: Exception) {}
+        }
+        return getUpcycleVideosForCategory(categoryId, wasteName)
+    }
 
     fun getUpcycleVideosForCategory(categoryId: String, wasteName: String): List<YouTubeUpcycleVideo> {
         val lower = (categoryId + " " + wasteName).lowercase()

@@ -66,4 +66,24 @@ object DeviceLocationHelper {
             false
         }
     }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    fun getLastKnownCoordinates(context: Context): Pair<Double, Double>? {
+        return try {
+            val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.ACCESS_FINE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!hasFine && !hasCoarse) return null
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+            val gps = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            val net = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            val best = listOfNotNull(gps, net).maxByOrNull { it.time } ?: return null
+            best.latitude to best.longitude
+        } catch (_: Exception) {
+            null
+        }
+    }
 }

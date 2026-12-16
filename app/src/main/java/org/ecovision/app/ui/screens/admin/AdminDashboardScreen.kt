@@ -48,7 +48,9 @@ fun AdminDashboardScreen(
     onNavigateToUsers: () -> Unit = {},
     onNavigateToVouchers: () -> Unit = {},
     onNavigateToPayouts: () -> Unit = {},
-    onNavigateToAlertsSystem: () -> Unit = {}
+    onNavigateToAlertsSystem: () -> Unit = {},
+    onNavigateToSubscriptions: () -> Unit = {},
+    onNavigateToIssueReports: () -> Unit = {}
 ) {
     val settings by SessionManager.platformSettings.collectAsState()
     val currentAdmin by SessionManager.currentProfile.collectAsState()
@@ -76,10 +78,16 @@ fun AdminDashboardScreen(
     fun refresh(showLoader: Boolean = true) {
         scope.launch {
             if (showLoader) isRefreshing = true
-            profiles = SupabaseClient.getAllProfiles()
-            vouchers = SupabaseClient.getVouchers()
-            cashRedemptions = SupabaseClient.getCashRedemptions()
-            voucherRedemptions = SupabaseClient.getVoucherRedemptions()
+            kotlinx.coroutines.coroutineScope {
+                val pDef = kotlinx.coroutines.async { SupabaseClient.getAllProfiles() }
+                val vDef = kotlinx.coroutines.async { SupabaseClient.getVouchers() }
+                val cDef = kotlinx.coroutines.async { SupabaseClient.getCashRedemptions() }
+                val vrDef = kotlinx.coroutines.async { SupabaseClient.getVoucherRedemptions() }
+                profiles = pDef.await()
+                vouchers = vDef.await()
+                cashRedemptions = cDef.await()
+                voucherRedemptions = vrDef.await()
+            }
             isRefreshing = false
         }
     }
@@ -89,7 +97,10 @@ fun AdminDashboardScreen(
         if (realtimeTick > 0L) refresh(showLoader = false)
     }
 
-    val pendingKycProfiles = profiles.filter { it.kycStatus != "verified" }
+    val pendingKycProfiles = profiles.filter {
+        it.kycStatus != "verified" &&
+            (!it.kycDocumentNumber.isNullOrBlank() || !it.kycDocumentUrl.isNullOrBlank())
+    }
     val pendingCashCount = cashRedemptions.count { it.status == "waitlist" || it.status == "pending" }
     val pendingVoucherCount = voucherRedemptions.count { it.status == "waitlist" || it.status == "pending" }
 
@@ -225,6 +236,27 @@ fun AdminDashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         AdminPageShortcutCard(
+                            title = "Subscriptions",
+                            subtitle = "Plans, Pricing & Promos",
+                            icon = Icons.Default.WorkspacePremium,
+                            accent = LeafCoinGold,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToSubscriptions
+                        )
+                        AdminPageShortcutCard(
+                            title = "Issue Reports",
+                            subtitle = "Shake Bug Reports",
+                            icon = Icons.Default.BugReport,
+                            accent = CoralRed,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateToIssueReports
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AdminPageShortcutCard(
                             title = "Users & Passwords",
                             subtitle = "${profiles.size} accounts",
                             icon = Icons.Default.People,
@@ -344,7 +376,7 @@ fun AdminDashboardScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         val kycOptions = listOf(
-                            "pending" to "Needs Approval (${profiles.count { it.kycStatus != "verified" }})",
+                            "pending" to "Needs Approval (${pendingKycProfiles.size})",
                             "verified" to "Approved (${profiles.count { it.kycStatus == "verified" }})",
                             "all" to "All (${profiles.size})"
                         )
@@ -373,7 +405,7 @@ fun AdminDashboardScreen(
             }
 
             val baseKycList = when (kycFilter) {
-                "pending" -> profiles.filter { it.kycStatus != "verified" }
+                "pending" -> pendingKycProfiles
                 "verified" -> profiles.filter { it.kycStatus == "verified" }
                 else -> profiles
             }
@@ -1384,6 +1416,33 @@ fun AdminVouchersScreen(onBack: () -> Unit) {
     var vDesc by remember { mutableStateOf("") }
     var vImageUrl by remember { mutableStateOf("https://images.unsplash.com/photo-1542838132-92c53300491e?w=400") }
     var vCoinCost by remember { mutableStateOf("100") }
+    var isUploadingVoucherImg by remember { mutableStateOf(false) }
+
+    val voucherGalleryLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            isUploadingVoucherImg = true
+            scope.launch {
+                val uploaded = SupabaseClient.uploadProofImage(context, uri.toString(), folder = "vouchers")
+                if (!uploaded.isNullOrBlank()) vImageUrl = uploaded
+                isUploadingVoucherImg = false
+            }
+        }
+    }
+
+    val voucherCameraLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.TakePicturePreview()
+    ) { bmp ->
+        if (bmp != null) {
+            isUploadingVoucherImg = true
+            scope.launch {
+                val uploaded = SupabaseClient.uploadBitmapImage(bmp, folder = "vouchers")
+                if (!uploaded.isNullOrBlank()) vImageUrl = uploaded
+                isUploadingVoucherImg = false
+            }
+        }
+    }
 
     var showFulfillVoucherDialog by remember { mutableStateOf(false) }
     var voucherToFulfill by remember { mutableStateOf<VoucherRedemption?>(null) }
@@ -1679,10 +1738,48 @@ fun AdminVouchersScreen(onBack: () -> Unit) {
                     OutlinedTextField(
                         value = vImageUrl,
                         onValueChange = { vImageUrl = it },
-                        label = { Text("Voucher Image URL") },
+                        label = { Text("Voucher Image URL (or Upload / Take Photo)") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { voucherGalleryLauncher.launch("image/*") },
+                            enabled = !isUploadingVoucherImg,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.PhotoLibrary, null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(if (isUploadingVoucherImg) "..." else "Upload", fontSize = 11.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = { voucherCameraLauncher.launch(null) },
+                            enabled = !isUploadingVoucherImg,
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.CameraAlt, null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Camera", fontSize = 11.sp, maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                                val clip = cm?.primaryClip?.getItemAt(0)?.text?.toString()?.trim()
+                                if (!clip.isNullOrBlank()) vImageUrl = clip
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.ContentPaste, null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Paste", fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
                     OutlinedTextField(
                         value = vDesc,
                         onValueChange = { vDesc = it },

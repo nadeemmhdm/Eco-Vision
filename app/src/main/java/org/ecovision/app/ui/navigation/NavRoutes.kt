@@ -45,6 +45,12 @@ sealed class Screen(val route: String, val title: String) {
     data object AdminVouchers : Screen("admin_vouchers", "Vouchers & Store")
     data object AdminPayouts : Screen("admin_payouts", "Cash Payouts")
     data object AdminAlertsSystem : Screen("admin_alerts_system", "Alerts & System")
+    data object AdminSubscriptions : Screen("admin_subscriptions", "Subscriptions & Revenue")
+    data object AdminIssueReports : Screen("admin_issue_reports", "App Issue Reports")
+
+    // Subscriptions
+    data object UserSubscriptions : Screen("user_subscriptions", "Membership & Plans")
+    data object CompanySubscriptions : Screen("company_subscriptions", "Company Subscriptions")
 
     // Settings & Info Pages
     data object Settings : Screen("settings", "Settings")

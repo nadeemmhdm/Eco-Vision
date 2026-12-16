@@ -192,6 +192,8 @@ data class PickupRequest(
     @SerialName("completed_at") val completedAt: String? = null,
     @SerialName("created_at") val createdAt: String? = null,
     val district: String? = null,
+    @SerialName("scheduled_date") val scheduledDate: String? = null,
+    @SerialName("scheduled_time_slot") val scheduledTimeSlot: String? = null,
     // Joined fields for UI convenience
     val user: Profile? = null,
     val agent: Profile? = null,
@@ -392,6 +394,91 @@ data class ProductReview(
     val rating: Int,
     val comment: String,
     @SerialName("order_id") val orderId: String? = null,
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+@Serializable
+data class AppIssueReport(
+    val id: String,
+    @SerialName("user_id") val userId: String,
+    @SerialName("user_name") val userName: String = "",
+    @SerialName("user_username") val userUsername: String? = null,
+    @SerialName("user_mobile") val userMobile: String = "",
+    @SerialName("user_role") val userRole: String = "user",
+    @SerialName("user_district") val userDistrict: String? = null,
+    @SerialName("user_kyc_status") val userKycStatus: String = "pending",
+    val category: String = "UI / Bug",
+    val description: String,
+    val route: String = "",
+    val status: String = "open",
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+@Serializable
+data class SubscriptionPlan(
+    val id: String,
+    val code: String,
+    val name: String,
+    @SerialName("target_role") val targetRole: String = "user", // "user" or "company"
+    val badge: String? = null,
+    val description: String = "",
+    @SerialName("monthly_price_inr") val monthlyPriceInr: Double = 0.0,
+    @SerialName("yearly_price_inr") val yearlyPriceInr: Double = 0.0,
+    val features: List<String> = emptyList(),
+    @SerialName("feature_limits") val featureLimits: Map<String, Int> = emptyMap(),
+    @SerialName("is_active") val isActive: Boolean = true,
+    @SerialName("is_default") val isDefault: Boolean = false,
+    @SerialName("sort_order") val sortOrder: Int = 0
+)
+
+@Serializable
+data class ActiveSubscription(
+    val id: String,
+    @SerialName("subscriber_id") val subscriberId: String,
+    @SerialName("subscriber_role") val subscriberRole: String = "user",
+    @SerialName("plan_id") val planId: String,
+    @SerialName("plan_name") val planName: String,
+    @SerialName("billing_cycle") val billingCycle: String = "monthly",
+    val status: String = "active", // active, expired, cancelled, pending
+    @SerialName("starts_at") val startsAt: String? = null,
+    @SerialName("expires_at") val expiresAt: String? = null,
+    @SerialName("auto_renew") val autoRenew: Boolean = true,
+    @SerialName("is_promotional") val isPromotional: Boolean = false,
+    @SerialName("last_payment_id") val lastPaymentId: String? = null
+)
+
+@Serializable
+data class SubscriptionPayment(
+    val id: String,
+    @SerialName("subscriber_id") val subscriberId: String,
+    @SerialName("subscriber_role") val subscriberRole: String = "user",
+    @SerialName("plan_id") val planId: String,
+    @SerialName("plan_name") val planName: String = "",
+    @SerialName("razorpay_order_id") val razorpayOrderId: String,
+    @SerialName("razorpay_payment_id") val razorpayPaymentId: String? = null,
+    @SerialName("amount_inr") val amountInr: Double = 0.0,
+    val currency: String = "INR",
+    val status: String = "verified",
+    @SerialName("verified_via") val verifiedVia: String = "verify_endpoint",
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+@Serializable
+data class PlatformCommissionConfig(
+    @SerialName("bulk_order_commission_percent") val bulkOrderCommissionPercent: Double = 5.0,
+    @SerialName("subscriptions_enabled") val subscriptionsEnabled: Boolean = true
+)
+
+@Serializable
+data class EnterpriseEnquiry(
+    val id: String,
+    @SerialName("company_id") val companyId: String,
+    @SerialName("company_name") val companyName: String,
+    @SerialName("contact_email") val contactEmail: String,
+    @SerialName("contact_phone") val contactPhone: String,
+    @SerialName("branches_count") val branchesCount: Int = 1,
+    val requirements: String,
+    val status: String = "submitted",
     @SerialName("created_at") val createdAt: String? = null
 )
 
