@@ -32,6 +32,7 @@ import org.ecovision.app.theme.*
 import org.ecovision.app.ui.components.EcoTopAppBar
 import org.ecovision.app.ui.components.EmptyStateCard
 import org.ecovision.app.ui.components.FadeSlideIn
+import org.ecovision.app.ui.components.UiverseCrossingLoader
 
 @Composable
 fun MarketplaceScreen(
