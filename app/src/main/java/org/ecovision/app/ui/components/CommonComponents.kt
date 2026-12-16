@@ -2,6 +2,7 @@ package org.ecovision.app.ui.components
 
 import android.content.Intent
 import android.net.Uri
+import kotlinx.coroutines.launch
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*

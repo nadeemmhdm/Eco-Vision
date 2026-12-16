@@ -3532,6 +3532,11 @@ object SupabaseClient {
             } else {
                 false
             }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     // --- Live Agent GPS Tracking ---
     suspend fun updateAgentLiveLocation(agentId: String, lat: Double, lng: Double): Boolean {
         val payload = buildJsonObject {

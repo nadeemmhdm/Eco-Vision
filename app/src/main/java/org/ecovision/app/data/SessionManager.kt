@@ -541,7 +541,7 @@ object SessionManager {
         _activeSubscription.value = sub
         try {
             if (sub != null) {
-                prefs.edit().putString(KEY_SUBSCRIPTION_JSON, json.encodeToString(sub)).apply()
+                prefs.edit().putString(KEY_SUBSCRIPTION_JSON, SupabaseClient.jsonConfig.encodeToString(sub)).apply()
             } else {
                 prefs.edit().remove(KEY_SUBSCRIPTION_JSON).apply()
             }
@@ -551,7 +551,7 @@ object SessionManager {
     private fun loadCachedSubscription(): ActiveSubscription? {
         return try {
             prefs.getString(KEY_SUBSCRIPTION_JSON, null)?.let {
-                json.decodeFromString<ActiveSubscription>(it)
+                SupabaseClient.jsonConfig.decodeFromString<ActiveSubscription>(it)
             }
         } catch (_: Exception) { null }
     }

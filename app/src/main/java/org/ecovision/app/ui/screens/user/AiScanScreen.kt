@@ -41,6 +41,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -1117,7 +1118,9 @@ fun AiScanScreen(
 
         LaunchedEffect(showUpcycleDialog, currentResult.wasteName) {
             isLoadingVideos = true
-            val apiKey = SessionManager.getGeminiApiKey(context)
+            val apiKey = context.getSharedPreferences("ecovision_ai", android.content.Context.MODE_PRIVATE)
+                .getString("gemini_api_key", null)
+                ?: org.ecovision.app.BuildConfig.AI_GATEWAY_KEY
             videos = AiVisionEngine.fetchLiveUpcycleVideos(
                 googleApiKey = apiKey,
                 wasteName = currentResult.wasteName,

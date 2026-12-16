@@ -15,7 +15,7 @@ class PickupReminderReceiver : BroadcastReceiver() {
         val timeSlot = intent.getStringExtra(EXTRA_SLOT) ?: "Morning"
         val address = intent.getStringExtra(EXTRA_ADDRESS) ?: "your doorstep"
         NotificationHelper.ensureChannels(context)
-        NotificationHelper.showNotification(
+        NotificationHelper.showPushNotification(
             context = context,
             title = "EcoVision Pickup Reminder (5:00 AM)",
             message = "Your doorstep waste pickup is scheduled for today ($scheduledDate • $timeSlot) at $address."

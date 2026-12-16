@@ -68,16 +68,6 @@ fun AgentDashboardScreen(
         refresh()
     }
 
-    LaunchedEffect(profile?.id, activePickups.size) {
-        val agentId = profile?.id ?: return@LaunchedEffect
-        if (activePickups.isNotEmpty()) {
-            val coords = DeviceLocationHelper.getLastKnownCoordinates(context)
-            if (coords != null) {
-                SupabaseClient.updateAgentLiveLocation(agentId, coords.first, coords.second)
-            }
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1175,16 +1165,6 @@ fun AgentHistoryScreen(onBack: () -> Unit) {
 
     LaunchedEffect(profile?.id, realtimeTick) {
         refresh()
-    }
-
-    LaunchedEffect(profile?.id, activePickups.size) {
-        val agentId = profile?.id ?: return@LaunchedEffect
-        if (activePickups.isNotEmpty()) {
-            val coords = DeviceLocationHelper.getLastKnownCoordinates(context)
-            if (coords != null) {
-                SupabaseClient.updateAgentLiveLocation(agentId, coords.first, coords.second)
-            }
-        }
     }
 
     Column(
