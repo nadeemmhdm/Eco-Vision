@@ -730,7 +730,17 @@ fun UserHomeScreen(
                         fontWeight = FontWeight.Bold
                     )
 
-                    TextButton(onClick = { showSchedulePickupModal = true }) {
+                    TextButton(onClick = {
+                        if (profile?.kycStatus == "verified") {
+                            showSchedulePickupModal = true
+                        } else {
+                            SessionManager.showPopup(
+                                "KYC Verification Required",
+                                "Please complete and verify your KYC in Profile & Account before scheduling a pickup.",
+                                PopupType.WARNING
+                            )
+                        }
+                    }) {
                         Icon(Icons.Default.AddCircleOutline, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("New Pickup", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -934,7 +944,17 @@ fun UserHomeScreen(
                         }
 
                         Button(
-                            onClick = { showSchedulePickupModal = true },
+                            onClick = {
+                                if (profile?.kycStatus == "verified") {
+                                    showSchedulePickupModal = true
+                                } else {
+                                    SessionManager.showPopup(
+                                        "KYC Verification Required",
+                                        "Please complete and verify your KYC in Profile & Account before scheduling a pickup.",
+                                        PopupType.WARNING
+                                    )
+                                }
+                            },
                             modifier = Modifier.weight(1.3f),
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600)

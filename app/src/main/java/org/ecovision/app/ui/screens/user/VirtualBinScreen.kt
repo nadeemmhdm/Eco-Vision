@@ -237,7 +237,17 @@ fun VirtualBinScreen(
                 text = if (isThresholdMet) "Request Doorstep Pickup" else "Threshold Not Met (Need ₹$thresholdAmount)",
                 icon = if (isThresholdMet) Icons.Default.LocalShipping else Icons.Default.Lock,
                 enabled = isThresholdMet && binItems.isNotEmpty(),
-                onClick = { showConfirmDialog = true }
+                onClick = {
+                    if (profile?.kycStatus == "verified") {
+                        showConfirmDialog = true
+                    } else {
+                        SessionManager.showPopup(
+                            "KYC Verification Required",
+                            "Please complete and verify your KYC in Profile & Account before requesting a doorstep pickup.",
+                            PopupType.WARNING
+                        )
+                    }
+                }
             )
             Spacer(modifier = Modifier.height(92.dp))
         }

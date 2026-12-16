@@ -346,17 +346,22 @@ object SessionManager {
     private val _isInitialized = MutableStateFlow<Boolean>(false)
     val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
 
+    fun restoreCachedSession(): Profile? {
+        val current = _currentProfile.value
+        if (current != null) return current
+        val cachedProfile = loadCachedProfile() ?: return null
+        _currentProfile.value = cachedProfile
+        if (cachedProfile.role == "agent") {
+            _agentDetails.value = loadCachedAgentDetails()
+        } else if (cachedProfile.role == "company") {
+            _companyDetails.value = loadCachedCompanyDetails()
+        }
+        return cachedProfile
+    }
+
     suspend fun init() {
         // Restore locally cached session immediately so closing & reopening the app never drops login
-        val cachedProfile = loadCachedProfile()
-        if (cachedProfile != null) {
-            _currentProfile.value = cachedProfile
-            if (cachedProfile.role == "agent") {
-                _agentDetails.value = loadCachedAgentDetails()
-            } else if (cachedProfile.role == "company") {
-                _companyDetails.value = loadCachedCompanyDetails()
-            }
-        }
+        val cachedProfile = restoreCachedSession()
 
         val settings = SupabaseClient.getPlatformSettings() ?: PlatformSettings()
         _platformSettings.value = settings
@@ -517,13 +522,12 @@ object SessionManager {
         saveCachedProfile(updated)
     }
 
-    suspend fun refreshProfile() {
+    suspend fun refreshProfile(forceRefresh: Boolean = true) {
         val curr = _currentProfile.value ?: return
-        val fresh = SupabaseClient.findProfileById(curr.id)
+        val fresh = SupabaseClient.findProfileById(curr.id, forceRefresh = forceRefresh)
             ?: SupabaseClient.findProfileByMobile(curr.mobile)
         if (fresh != null) {
-            val resolvedCoins = if (fresh.leafCoins < curr.leafCoins) fresh.leafCoins else curr.leafCoins
-            setProfile(fresh.copy(leafCoins = resolvedCoins), persist = true)
+            setProfile(fresh, persist = true)
         }
     }
 

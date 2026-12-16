@@ -376,6 +376,26 @@ data class MarketplaceOrder(
 )
 
 @Serializable
+data class ProductLike(
+    val id: String,
+    @SerialName("product_id") val productId: String,
+    @SerialName("user_id") val userId: String,
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+@Serializable
+data class ProductReview(
+    val id: String,
+    @SerialName("product_id") val productId: String,
+    @SerialName("user_id") val userId: String,
+    @SerialName("user_name") val userName: String = "Eco Buyer",
+    val rating: Int,
+    val comment: String,
+    @SerialName("order_id") val orderId: String? = null,
+    @SerialName("created_at") val createdAt: String? = null
+)
+
+@Serializable
 data class AdminNotification(
     val id: String = "",
     val title: String,

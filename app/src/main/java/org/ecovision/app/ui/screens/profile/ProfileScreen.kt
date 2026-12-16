@@ -83,6 +83,7 @@ fun ProfileScreen(
         userAddress = profile?.defaultAddress ?: ""
         userDistrict = profile?.district ?: "Malappuram"
         userPincode = profile?.pincode ?: "676505"
+        SessionManager.refreshProfile()
     }
 
     val keralaDistricts = listOf(
@@ -222,7 +223,10 @@ fun ProfileScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             EcoCoinIcon(size = 36.dp)
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
@@ -241,12 +245,22 @@ fun ProfileScreen(
                             }
                         }
 
+                        Spacer(modifier = Modifier.width(12.dp))
+
                         Button(
                             onClick = onNavigateToWallet,
                             colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
-                            shape = RoundedCornerShape(999.dp)
+                            shape = RoundedCornerShape(999.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                         ) {
-                            Text("Open Wallet", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(
+                                text = "Open Wallet",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                     }
                 }
@@ -603,9 +617,13 @@ fun ProfileScreen(
                                     if (currentAttempts > 5) {
                                         errorMessage = "Daily attempt limit (5) reached. Please wait 24 hours to re-apply."
                                     } else if (profile != null) {
+                                        val resolvedProofUrl = kycProofUri?.let { uriStr ->
+                                            SupabaseClient.uploadProofImage(context, uriStr, folder = "kyc")
+                                        } ?: profile!!.kycDocumentUrl
+                                            ?: "https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400"
                                         val updated = profile!!.copy(
                                             kycDocumentNumber = idDocNumber,
-                                            kycDocumentUrl = kycProofUri ?: "https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?w=400",
+                                            kycDocumentUrl = resolvedProofUrl,
                                             kycStatus = "pending",
                                             kycAttemptCount = currentAttempts,
                                             kycRejectionReason = null

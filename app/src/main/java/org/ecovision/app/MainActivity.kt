@@ -76,15 +76,42 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
     }
 
     val navController = rememberNavController()
+    val initialProfile = remember { SessionManager.restoreCachedSession() }
     val profile by SessionManager.currentProfile.collectAsState()
+    val isInitialized by SessionManager.isInitialized.collectAsState()
     val isMaintenanceBlocked by SessionManager.maintenanceBlocked.collectAsState()
     val popupMessage by SessionManager.popupMessage.collectAsState()
     val notifications by SessionManager.notifications.collectAsState()
     val showNotificationsInbox by SessionManager.showNotificationsInbox.collectAsState()
     val scope = rememberCoroutineScope()
 
+    LaunchedEffect(Unit) {
+        if (!SessionManager.isInitialized.value) {
+            SessionManager.init()
+        }
+    }
+
     val currentBackStack by navController.currentBackStackEntryAsState()
     val currentRoute = currentBackStack?.destination?.route
+
+    val initialDestination = remember(initialProfile) {
+        when (initialProfile?.role) {
+            "agent" -> Screen.AgentDashboard.route
+            "company" -> Screen.CompanyDashboard.route
+            "admin" -> Screen.AdminDashboard.route
+            null -> Screen.Auth.route
+            else -> Screen.UserHome.route
+        }
+    }
+
+    LaunchedEffect(isInitialized, profile) {
+        if (isInitialized && profile == null && currentRoute != null && currentRoute != Screen.Auth.route) {
+            navController.navigate(Screen.Auth.route) {
+                popUpTo(0) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
 
     val roleHomeRoute = when (profile?.role) {
         "agent" -> Screen.AgentDashboard.route
@@ -272,7 +299,7 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
             ) {
                 NavHost(
                     navController = navController,
-                    startDestination = Screen.Splash.route,
+                    startDestination = initialDestination,
                     modifier = Modifier
                         .fillMaxSize()
                         .widthIn(max = 600.dp),

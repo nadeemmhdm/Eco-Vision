@@ -1515,26 +1515,36 @@ fun AdminVouchersScreen(onBack: () -> Unit) {
                             modifier = Modifier.fillMaxWidth()
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                            horizontalArrangement = Arrangement.End
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TextButton(onClick = {
-                                editingVoucher = v
-                                vTitle = v.title
-                                vBrand = v.brandName
-                                vDesc = v.description ?: ""
-                                vImageUrl = v.imageUrl ?: ""
-                                vCoinCost = v.coinCost.toString()
-                                showCreateVoucherDialog = true
-                            }) {
+                            OutlinedButton(
+                                onClick = {
+                                    editingVoucher = v
+                                    vTitle = v.title
+                                    vBrand = v.brandName
+                                    vDesc = v.description ?: ""
+                                    vImageUrl = v.imageUrl ?: ""
+                                    vCoinCost = v.coinCost.toString()
+                                    showCreateVoucherDialog = true
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
                                 Icon(Icons.Default.Edit, null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Edit", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Edit Voucher", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                             }
-                            TextButton(onClick = { voucherToDelete = v }) {
+                            OutlinedButton(
+                                onClick = { voucherToDelete = v },
+                                modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f))
+                            ) {
                                 Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text("Delete", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Delete", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error, maxLines = 1)
                             }
                         }
                     }

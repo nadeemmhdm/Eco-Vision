@@ -73,9 +73,20 @@ fun ProductDetailScreen(
     var bargainOfferInput by remember { mutableStateOf("") }
     var isSubmittingBargain by remember { mutableStateOf(false) }
 
+    var productLikes by remember { mutableStateOf<List<ProductLike>>(emptyList()) }
+    var productReviews by remember { mutableStateOf<List<ProductReview>>(emptyList()) }
+    var allOrders by remember { mutableStateOf<List<MarketplaceOrder>>(emptyList()) }
+    var showReviewsModal by remember { mutableStateOf(false) }
+    var selectedStarRating by remember { mutableIntStateOf(5) }
+    var reviewCommentInput by remember { mutableStateOf("") }
+    var isSubmittingReview by remember { mutableStateOf(false) }
+
     LaunchedEffect(productId, realtimeTick) {
         val all = SupabaseClient.getMarketplaceProducts()
         product = all.find { it.id == productId }
+        productLikes = SupabaseClient.getProductLikes(productId)
+        productReviews = SupabaseClient.getProductReviews(productId)
+        allOrders = SupabaseClient.getAllMarketplaceOrders()
         if (product != null && bargainOfferInput.isBlank()) {
             bargainOfferInput = "${(product!!.askingPrice * 0.85).toInt().coerceAtLeast(10)}"
         }
@@ -276,6 +287,300 @@ fun ProductDetailScreen(
                     )
                 }
 
+                // Likes, Purchases & Verified Buyer Reviews Summary + Interactive Rating
+                val currentUserId = profile?.id
+                val isLikedByMe = currentUserId != null && productLikes.any { it.userId == currentUserId }
+                val totalPurchases = allOrders.count {
+                    it.status.lowercase() != "cancelled" && it.itemsSummary.contains(prod.title, ignoreCase = true)
+                }
+                val avgRating = if (productReviews.isNotEmpty()) productReviews.map { it.rating }.average() else 0.0
+                val myOrdersForProduct = if (currentUserId == null) emptyList() else allOrders.filter {
+                    it.userId == currentUserId && it.status.lowercase() != "cancelled" && it.itemsSummary.contains(prod.title, ignoreCase = true)
+                }
+                val alreadyReviewed = currentUserId != null && productReviews.any { it.userId == currentUserId }
+                val bestOrder = myOrdersForProduct.firstOrNull { it.status.lowercase() == "completed" } ?: myOrdersForProduct.lastOrNull()
+                val waitCooldownMs = 10 * 60 * 1000L
+                val elapsedSincePurchaseMs = remember(bestOrder?.id, bestOrder?.createdAt) {
+                    val raw = bestOrder?.createdAt
+                    if (raw.isNullOrBlank()) 0L else try {
+                        val sdf = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss", java.util.Locale.US).apply {
+                            timeZone = java.util.TimeZone.getTimeZone("UTC")
+                        }
+                        val parsed = sdf.parse(raw.take(19))
+                        if (parsed != null) (System.currentTimeMillis() - parsed.time).coerceAtLeast(0L) else 0L
+                    } catch (_: Exception) { 0L }
+                }
+                val isDeliveredOrWaited = bestOrder != null && (
+                    bestOrder.status.lowercase() == "completed" || elapsedSincePurchaseMs >= waitCooldownMs
+                )
+                val remainingWaitMin = ((waitCooldownMs - elapsedSincePurchaseMs).coerceAtLeast(0L) / 60_000L) + 1L
+
+                GlassCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Community & Verified Reviews",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${productLikes.size} Likes • $totalPurchases Purchases • ${productReviews.size} Reviews",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 11.sp
+                            )
+                        }
+                        if (!isOwner && currentUserId != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        SupabaseClient.toggleProductLike(prod.id, currentUserId)
+                                        productLikes = SupabaseClient.getProductLikes(prod.id)
+                                    }
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    1.dp,
+                                    if (isLikedByMe) CoralRed else MaterialTheme.colorScheme.outlineVariant
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = if (isLikedByMe) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                    contentDescription = "Like",
+                                    tint = if (isLikedByMe) CoralRed else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = if (isLikedByMe) "Liked (${productLikes.size})" else "Like (${productLikes.size})",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isLikedByMe) CoralRed else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = LeafCoinGold.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Default.Star, null, tint = LeafCoinGold, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (productReviews.isNotEmpty()) "${String.format(java.util.Locale.US, "%.1f", avgRating)} / 5" else "No ratings",
+                                    color = LeafCoinGold,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        Surface(
+                            color = EcoEmerald500.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(Icons.Default.ShoppingBag, null, tint = EcoEmerald500, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "$totalPurchases Purchased",
+                                    color = EcoEmerald500,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    OutlinedButton(
+                        onClick = { showReviewsModal = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.RateReview, null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "View All Buyer Reviews (${productReviews.size})",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+
+                    if (!isOwner && currentUserId != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        when {
+                            alreadyReviewed -> {
+                                StatusBadge(text = "YOU REVIEWED THIS PRODUCT ✓", color = EcoEmerald500)
+                            }
+                            bestOrder == null -> {
+                                Text(
+                                    text = "Only verified purchasers can rate and review this product.",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            !isDeliveredOrWaited -> {
+                                Text(
+                                    text = "Purchase verified! Rating & review unlocks in ~$remainingWaitMin min (or after delivery).",
+                                    color = LeafCoinGold,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            else -> {
+                                Text(
+                                    text = "Rate & Share Your Verified Review",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    (1..5).forEach { star ->
+                                        IconButton(
+                                            onClick = { selectedStarRating = star },
+                                            modifier = Modifier.size(34.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (star <= selectedStarRating) Icons.Default.Star else Icons.Default.StarBorder,
+                                                contentDescription = "$star Stars",
+                                                tint = LeafCoinGold,
+                                                modifier = Modifier.size(24.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(6.dp))
+                                OutlinedTextField(
+                                    value = reviewCommentInput,
+                                    onValueChange = { reviewCommentInput = it },
+                                    label = { Text("Write your review") },
+                                    placeholder = { Text("Share quality, finish, or delivery feedback...") },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                EcoButton(
+                                    text = if (isSubmittingReview) "Submitting..." else "Submit Verified Review",
+                                    enabled = !isSubmittingReview && reviewCommentInput.isNotBlank(),
+                                    isLoading = isSubmittingReview,
+                                    onClick = {
+                                        scope.launch {
+                                            isSubmittingReview = true
+                                            val review = ProductReview(
+                                                id = UUID.randomUUID().toString(),
+                                                productId = prod.id,
+                                                userId = currentUserId,
+                                                userName = profile?.fullName ?: "Verified Buyer",
+                                                rating = selectedStarRating,
+                                                comment = reviewCommentInput.trim(),
+                                                orderId = bestOrder.id
+                                            )
+                                            SupabaseClient.submitProductReview(review)
+                                            productReviews = SupabaseClient.getProductReviews(prod.id)
+                                            reviewCommentInput = ""
+                                            isSubmittingReview = false
+                                            SessionManager.showPopup("Review Published ✓", "Thank you for sharing your verified buyer review!", PopupType.SUCCESS)
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (showReviewsModal) {
+                    AlertDialog(
+                        onDismissRequest = { showReviewsModal = false },
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        title = {
+                            Column {
+                                Text("Buyer Reviews & Stats", fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = "${productLikes.size} Likes • $totalPurchases Purchased • ${productReviews.size} Reviews",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        text = {
+                            if (productReviews.isEmpty()) {
+                                Text(
+                                    text = "No buyer reviews yet. Verified purchasers can rate this item after delivery or the post-purchase wait window.",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            } else {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(max = 360.dp)
+                                        .verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    productReviews.forEach { rev ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Column(modifier = Modifier.padding(10.dp)) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(rev.userName, fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                                                    StatusBadge(text = "VERIFIED BUYER", color = EcoEmerald500)
+                                                }
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    repeat(rev.rating.coerceIn(1, 5)) {
+                                                        Icon(Icons.Default.Star, null, tint = LeafCoinGold, modifier = Modifier.size(14.dp))
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                Text(rev.comment, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        confirmButton = {
+                            TextButton(onClick = { showReviewsModal = false }) {
+                                Text("Close")
+                            }
+                        }
+                    )
+                }
+
                 // Seller & Delivery Info Card
                 GlassCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -334,19 +639,32 @@ fun ProductDetailScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             OutlinedButton(
                                 onClick = { showBargainCard = false },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 46.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                             ) {
-                                Text("Cancel")
+                                Text(
+                                    text = "Cancel",
+                                    maxLines = 1,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
                             }
                             Button(
                                 enabled = !isSubmittingBargain && (bargainOfferInput.toDoubleOrNull() ?: 0.0) > 0.0,
                                 colors = ButtonDefaults.buttonColors(containerColor = LeafCoinGold),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1.4f),
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .heightIn(min = 46.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                 onClick = {
                                     if (!DeviceLocationHelper.isNetworkAvailable(context)) {
                                         SessionManager.showPopup("Offline", "Sending bargain offers requires internet.", PopupType.WARNING)
@@ -373,7 +691,13 @@ fun ProductDetailScreen(
                                     }
                                 }
                             ) {
-                                Text(if (isSubmittingBargain) "Sending..." else "Send Bargain Offer", color = Slate950, fontWeight = FontWeight.Bold)
+                                Text(
+                                    text = if (isSubmittingBargain) "Sending..." else "Send Bargain Offer",
+                                    color = Slate950,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                )
                             }
                         }
                     }
@@ -395,21 +719,25 @@ fun ProductDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (isOwner) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             OutlinedButton(
                                 onClick = onNavigateToBargains,
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.weight(1f).height(48.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Default.Forum, null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Offers", fontWeight = FontWeight.Bold)
+                                Text("Offers", fontWeight = FontWeight.Bold, maxLines = 1)
                             }
                             Button(
                                 onClick = { onNavigateToEditProduct(prod.id) },
                                 colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.weight(1.4f).height(48.dp)
+                                modifier = Modifier.weight(1.4f).heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Default.Edit, null, tint = Color.White, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))

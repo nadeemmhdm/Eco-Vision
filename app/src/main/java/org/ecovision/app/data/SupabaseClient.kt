@@ -255,6 +255,51 @@ object SupabaseClient {
         }
     }
 
+    suspend fun uploadProofImage(context: android.content.Context, uriString: String, folder: String = "kyc"): String? {
+        if (uriString.startsWith("http://") || uriString.startsWith("https://") || uriString.startsWith("data:image/")) {
+            return uriString
+        }
+        return withContext(Dispatchers.IO) {
+            try {
+                val uri = android.net.Uri.parse(uriString)
+                val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    val original = android.graphics.BitmapFactory.decodeStream(stream) ?: return@withContext null
+                    val maxDim = 800
+                    val scale = minOf(1f, maxDim.toFloat() / maxOf(original.width, original.height).coerceAtLeast(1))
+                    val targetW = (original.width * scale).toInt().coerceAtLeast(1)
+                    val targetH = (original.height * scale).toInt().coerceAtLeast(1)
+                    val scaled = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(original, targetW, targetH, true) else original
+                    java.io.ByteArrayOutputStream().use { out ->
+                        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 72, out)
+                        out.toByteArray()
+                    }
+                } ?: return@withContext null
+
+                val fileName = "${folder}_${UUID.randomUUID()}.jpg"
+                val storageUrl = "$SUPABASE_URL/storage/v1/object/ecovision-media/$folder/$fileName"
+                val uploadedOk = try {
+                    val resp = httpClient.post(storageUrl) {
+                        supabaseHeaders()
+                        contentType(ContentType.Image.JPEG)
+                        setBody(bytes)
+                    }
+                    resp.status.value in 200..299
+                } catch (_: Exception) {
+                    false
+                }
+                if (uploadedOk) {
+                    "$SUPABASE_URL/storage/v1/object/public/ecovision-media/$folder/$fileName"
+                } else {
+                    val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                    "data:image/jpeg;base64,$b64"
+                }
+            } catch (e: Exception) {
+                Log.w("SupabaseClient", "uploadProofImage failed: ${e.message}")
+                null
+            }
+        }
+    }
+
     // --- Auth & Profiles ---
     suspend fun findProfileById(id: String, forceRefresh: Boolean = false): Profile? {
         if (id.isBlank()) return null
@@ -968,11 +1013,11 @@ object SupabaseClient {
         }
     }
 
-    suspend fun markAtDoorstep(requestId: String): Boolean {
+    suspend fun updatePickupProgress(requestId: String, newStatus: String): Boolean {
         val all = mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()).toMutableList()
         val idx = all.indexOfFirst { it.id == requestId }
         if (idx != -1) {
-            all[idx] = all[idx].copy(status = "at_doorstep")
+            all[idx] = all[idx].copy(status = newStatus)
             inMemoryPickupRequests.clear()
             inMemoryPickupRequests.addAll(all)
             savePickupRequestsCache(all)
@@ -983,14 +1028,16 @@ object SupabaseClient {
                 parameter("id", "eq.$requestId")
                 contentType(ContentType.Application.Json)
                 setBody(buildJsonObject {
-                    put("status", "at_doorstep")
+                    put("status", newStatus)
                 })
             }
-            resp.ensureOk("markAtDoorstep")
+            resp.ensureOk("updatePickupProgress.$newStatus")
         } catch (e: Exception) {
             idx != -1
         }
     }
+
+    suspend fun markAtDoorstep(requestId: String): Boolean = updatePickupProgress(requestId, "at_doorstep")
 
     suspend fun updateSpotWeightAndPrice(requestId: String, actualWeight: Double, finalAmount: Double): Boolean {
         val all = mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()).toMutableList()
@@ -1897,21 +1944,25 @@ object SupabaseClient {
     @Volatile
     private var cachedBridgeProfileId: String? = null
 
-    private suspend fun resolveBridgeIds(preferredUserId: String? = null, preferredAgentId: String? = null): Pair<String, String>? {
+    private suspend fun fetchRemoteBridgeProfileId(forceRefresh: Boolean = false): String? {
+        if (!forceRefresh && !cachedBridgeProfileId.isNullOrBlank()) return cachedBridgeProfileId
+        val first = try {
+            httpClient.get("$REST_URL/profiles") {
+                supabaseHeaders()
+                parameter("select", "id")
+                parameter("limit", "1")
+            }.body<List<JsonObject>>().firstOrNull()?.get("id")?.jsonPrimitive?.contentOrNull
+        } catch (_: Exception) { null }
+        if (!first.isNullOrBlank()) cachedBridgeProfileId = first
+        return first
+    }
+
+    private suspend fun resolveBridgeIds(preferredUserId: String? = null, preferredAgentId: String? = null, forceRemoteId: Boolean = false): Pair<String, String>? {
         val currentId = SessionManager.currentProfile.value?.id?.takeIf { it.isNotBlank() }
-        val fallbackId = cachedBridgeProfileId ?: currentId ?: run {
-            val first = try {
-                httpClient.get("$REST_URL/profiles") {
-                    supabaseHeaders()
-                    parameter("select", "id")
-                    parameter("limit", "1")
-                }.body<List<JsonObject>>().firstOrNull()?.get("id")?.jsonPrimitive?.contentOrNull
-            } catch (_: Exception) { null }
-            if (!first.isNullOrBlank()) cachedBridgeProfileId = first
-            first
-        }
-        val uid = preferredUserId?.takeIf { it.isNotBlank() } ?: currentId ?: fallbackId ?: return null
-        val aid = preferredAgentId?.takeIf { it.isNotBlank() } ?: fallbackId ?: uid
+        val remoteId = fetchRemoteBridgeProfileId(forceRefresh = forceRemoteId)
+        val fallbackId = remoteId ?: currentId ?: return null
+        val uid = if (forceRemoteId) fallbackId else (preferredUserId?.takeIf { it.isNotBlank() } ?: remoteId ?: currentId ?: return null)
+        val aid = if (forceRemoteId) fallbackId else (preferredAgentId?.takeIf { it.isNotBlank() } ?: fallbackId)
         return uid to aid
     }
 
@@ -1967,7 +2018,24 @@ object SupabaseClient {
                 contentType(ContentType.Application.Json)
                 setBody(insertPayload)
             }
-            postResp.ensureOk("upsertBridgeRow.post.$reasonTag")
+            if (postResp.ensureOk("upsertBridgeRow.post.$reasonTag")) return true
+            // Retry once with a verified remote profile ID in case currentId was a local-only/seed ID
+            val (remoteUid, remoteAid) = resolveBridgeIds(forceRemoteId = true) ?: return false
+            if (remoteUid == uid && remoteAid == aid) return false
+            val retryPayload = buildJsonObject {
+                put("id", id)
+                put("user_id", remoteUid)
+                put("agent_id", remoteAid)
+                put("reason", reasonTag)
+                put("details", detailsJson)
+                put("status", status)
+            }
+            val retryResp = httpClient.post("$REST_URL/agent_reports") {
+                supabaseHeaders()
+                contentType(ContentType.Application.Json)
+                setBody(retryPayload)
+            }
+            retryResp.ensureOk("upsertBridgeRow.post.retry.$reasonTag")
         } catch (e: Exception) {
             Log.w("SupabaseClient", "upsertBridgeRow.$reasonTag exception: ${e.message}")
             false
@@ -2330,6 +2398,110 @@ object SupabaseClient {
             } else if (resp.ensureOk("fetchAllRemoteOrders.native")) resp.body<List<MarketplaceOrder>>() else emptyList()
         } catch (_: Exception) { emptyList() }
         return bridge + native
+    }
+
+    suspend fun getAllMarketplaceOrders(): List<MarketplaceOrder> {
+        val remote = fetchAllRemoteOrders()
+        val merged = mergeOrdersById(
+            (inMemoryMarketplaceOrders + loadMarketplaceOrdersCache() + remote).map { normalizeMarketplaceOrder(it) }
+        )
+        inMemoryMarketplaceOrders.clear()
+        inMemoryMarketplaceOrders.addAll(merged)
+        saveMarketplaceOrdersCache(merged)
+        return merged
+    }
+
+    suspend fun getProductLikes(productId: String? = null): List<ProductLike> {
+        val remote = fetchBridgeRows("__sys_product_like__").mapNotNull { row ->
+            try { cacheJson.decodeFromString<ProductLike>(row.details) } catch (_: Exception) { null }
+        }
+        val cached = try {
+            cachePrefs.getString("cached_product_likes", null)?.let {
+                cacheJson.decodeFromString<List<ProductLike>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+        val merged = (remote + cached).distinctBy { "${it.productId}_${it.userId}" }
+        if (remote.isNotEmpty()) {
+            try { cachePrefs.edit().putString("cached_product_likes", cacheJson.encodeToString(merged)).apply() } catch (_: Exception) {}
+        }
+        return if (productId != null) merged.filter { it.productId == productId } else merged
+    }
+
+    suspend fun toggleProductLike(productId: String, userId: String): Boolean {
+        val deterministicId = UUID.nameUUIDFromBytes("like_${productId}_$userId".toByteArray()).toString()
+        val existing = getProductLikes(productId).find { it.userId == userId }
+        val cached = try {
+            cachePrefs.getString("cached_product_likes", null)?.let {
+                cacheJson.decodeFromString<List<ProductLike>>(it)
+            }?.toMutableList() ?: mutableListOf()
+        } catch (_: Exception) { mutableListOf() }
+
+        return if (existing != null) {
+            cached.removeAll { it.productId == productId && it.userId == userId }
+            try { cachePrefs.edit().putString("cached_product_likes", cacheJson.encodeToString(cached)).apply() } catch (_: Exception) {}
+            deleteBridgeRow(existing.id)
+            deleteBridgeRow(deterministicId)
+            false
+        } else {
+            val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                timeZone = java.util.TimeZone.getTimeZone("UTC")
+            }.format(java.util.Date())
+            val like = ProductLike(id = deterministicId, productId = productId, userId = userId, createdAt = now)
+            cached.removeAll { it.productId == productId && it.userId == userId }
+            cached.add(0, like)
+            try { cachePrefs.edit().putString("cached_product_likes", cacheJson.encodeToString(cached)).apply() } catch (_: Exception) {}
+            upsertBridgeRow(
+                id = deterministicId,
+                reasonTag = "__sys_product_like__",
+                detailsJson = cacheJson.encodeToString(like),
+                status = "active",
+                userId = userId
+            )
+            true
+        }
+    }
+
+    suspend fun getProductReviews(productId: String? = null): List<ProductReview> {
+        val remote = fetchBridgeRows("__sys_product_review__").mapNotNull { row ->
+            try { cacheJson.decodeFromString<ProductReview>(row.details) } catch (_: Exception) { null }
+        }
+        val cached = try {
+            cachePrefs.getString("cached_product_reviews", null)?.let {
+                cacheJson.decodeFromString<List<ProductReview>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+        val merged = (remote + cached)
+            .distinctBy { it.id }
+            .sortedByDescending { it.createdAt ?: "" }
+        if (merged.isNotEmpty()) {
+            try { cachePrefs.edit().putString("cached_product_reviews", cacheJson.encodeToString(merged)).apply() } catch (_: Exception) {}
+        }
+        return if (productId != null) merged.filter { it.productId == productId } else merged
+    }
+
+    suspend fun submitProductReview(review: ProductReview): Boolean {
+        val now = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
+        val enriched = review.copy(
+            id = review.id.ifBlank { UUID.randomUUID().toString() },
+            createdAt = review.createdAt ?: now
+        )
+        val cached = try {
+            cachePrefs.getString("cached_product_reviews", null)?.let {
+                cacheJson.decodeFromString<List<ProductReview>>(it)
+            }?.toMutableList() ?: mutableListOf()
+        } catch (_: Exception) { mutableListOf() }
+        cached.removeAll { it.id == enriched.id }
+        cached.add(0, enriched)
+        try { cachePrefs.edit().putString("cached_product_reviews", cacheJson.encodeToString(cached)).apply() } catch (_: Exception) {}
+        return upsertBridgeRow(
+            id = enriched.id,
+            reasonTag = "__sys_product_review__",
+            detailsJson = cacheJson.encodeToString(enriched),
+            status = "active",
+            userId = enriched.userId
+        )
     }
 
     suspend fun getUserMarketplaceOrders(userId: String): List<MarketplaceOrder> {

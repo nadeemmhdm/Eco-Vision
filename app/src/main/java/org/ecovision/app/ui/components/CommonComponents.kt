@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -705,13 +706,32 @@ fun GlassCard(
     borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .border(1.dp, borderColor, RoundedCornerShape(20.dp)),
+            .border(
+                width = 1.dp,
+                brush = Brush.linearGradient(
+                    colors = if (isDark) {
+                        listOf(
+                            Color.White.copy(alpha = 0.22f),
+                            borderColor.copy(alpha = 0.55f),
+                            EcoEmerald500.copy(alpha = 0.20f)
+                        )
+                    } else {
+                        listOf(
+                            EcoEmerald500.copy(alpha = 0.25f),
+                            borderColor.copy(alpha = 0.65f),
+                            Color.White
+                        )
+                    }
+                ),
+                shape = RoundedCornerShape(20.dp)
+            ),
         shape = RoundedCornerShape(20.dp),
         color = backgroundColor,
-        shadowElevation = 2.dp
+        shadowElevation = if (isDark) 6.dp else 3.dp
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -763,15 +783,18 @@ fun StatusBadge(
         modifier = Modifier
             .clip(RoundedCornerShape(999.dp))
             .background(backgroundColor)
-            .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .border(1.dp, color.copy(alpha = 0.42f), RoundedCornerShape(999.dp))
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             color = color,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -803,14 +826,25 @@ fun EcoButton(
                 if (enabled) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
                 RoundedCornerShape(999.dp)
             )
-            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f), RoundedCornerShape(999.dp))
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f), RoundedCornerShape(999.dp))
     } else if (enabled) {
-        Modifier.background(
-            Brush.horizontalGradient(
-                colors = listOf(EcoEmerald500, EcoEmerald600, EcoEmerald700)
-            ),
-            RoundedCornerShape(999.dp)
-        )
+        Modifier
+            .background(
+                Brush.horizontalGradient(
+                    colors = listOf(EcoEmerald500, EcoEmerald600, EcoEmerald700)
+                ),
+                RoundedCornerShape(999.dp)
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.38f),
+                        Color.Transparent
+                    )
+                ),
+                shape = RoundedCornerShape(999.dp)
+            )
     } else {
         Modifier.background(
             MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
@@ -830,18 +864,18 @@ fun EcoButton(
         interactionSource = interactionSource,
         shape = RoundedCornerShape(999.dp),
         color = Color.Transparent,
-        shadowElevation = if (enabled && !isSecondary) 4.dp else 0.dp,
+        shadowElevation = if (enabled && !isSecondary) 6.dp else 0.dp,
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .heightIn(min = 50.dp)
             .scale(pressScale)
             .clip(RoundedCornerShape(999.dp))
             .then(containerModifier)
     ) {
         Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 18.dp),
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -866,7 +900,8 @@ fun EcoButton(
                 style = MaterialTheme.typography.titleMedium,
                 color = fgColor,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -1813,58 +1848,113 @@ fun FlippableVoucherCard(
 ) {
     // Fixed uniform card size + animated flip when clicking image or title (NO voucher number or PIN)
     var isFlipped by remember { mutableStateOf(false) }
+    var imageFailed by remember(voucher.imageUrl) { mutableStateOf(false) }
     val rotation by animateFloatAsState(
         targetValue = if (isFlipped) 180f else 0f,
         animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
         label = "voucher_flip"
     )
+    val worthRupees = (voucher.coinCost / 10.0).toInt()
 
     Box(
         modifier = modifier
-            .height(300.dp)
+            .heightIn(min = 285.dp)
             .graphicsLayer {
                 rotationY = rotation
                 cameraDistance = 12f * density
             }
     ) {
         if (rotation <= 90f) {
-            // FRONT: Image, Brand, Coin Cost, Title (Fixed uniform height)
+            // FRONT: Image, Brand, Coin Cost, Title, Value Badge & Action
             LiquidGlassCard(
-                modifier = Modifier.fillMaxSize(),
-                cornerRadius = 18.dp,
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 20.dp,
                 highlightColor = LeafCoinGold
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(140.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .height(145.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    EcoEmerald700.copy(alpha = 0.25f),
+                                    MaterialTheme.colorScheme.surfaceVariant,
+                                    LeafCoinGold.copy(alpha = 0.18f)
+                                )
+                            )
+                        )
+                        .border(1.dp, LeafCoinGold.copy(alpha = 0.25f), RoundedCornerShape(14.dp))
                         .clickable { isFlipped = true },
                     contentAlignment = Alignment.Center
                 ) {
-                    if (!voucher.imageUrl.isNullOrBlank()) {
+                    if (!voucher.imageUrl.isNullOrBlank() && !imageFailed) {
                         AsyncImage(
                             model = voucher.imageUrl,
                             contentDescription = voucher.title,
                             modifier = Modifier.fillMaxSize(),
-                            contentScale = ContentScale.Crop
+                            contentScale = ContentScale.Crop,
+                            onError = { imageFailed = true }
                         )
                     } else {
-                        Icon(Icons.Default.CardGiftcard, null, tint = LeafCoinGold, modifier = Modifier.size(36.dp))
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Surface(
+                                color = LeafCoinGold.copy(alpha = 0.16f),
+                                shape = CircleShape,
+                                modifier = Modifier.size(54.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.CardGiftcard, null, tint = LeafCoinGold, modifier = Modifier.size(28.dp))
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = voucher.brandName.uppercase(),
+                                color = LeafCoinGold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 1.sp
+                            )
+                        }
                     }
+
+                    // Top-left value badge
                     Surface(
-                        color = Color.Black.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(8.dp),
+                        color = EcoEmerald600.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(999.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = "Worth ₹$worthRupees",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    // Bottom-right flip pill
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(999.dp),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(4.dp)
+                            .padding(8.dp)
                     ) {
-                        Text("Details ↺", color = Color.White, fontSize = 8.sp, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
+                        Text(
+                            text = "Details ↺",
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(10.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1873,66 +1963,79 @@ fun FlippableVoucherCard(
                 ) {
                     Text(
                         text = voucher.brandName,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelLarge,
                         color = LeafCoinGold,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        shape = RoundedCornerShape(10.dp),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, LeafCoinGold.copy(alpha = 0.5f))
+                        color = LeafCoinGold.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, LeafCoinGold.copy(alpha = 0.55f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             EcoCoinIcon(size = 14.dp)
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("${voucher.coinCost}", color = LeafCoinGold, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            Text("${voucher.coinCost} Coins", color = LeafCoinGold, fontWeight = FontWeight.Bold, fontSize = 11.sp, maxLines = 1)
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
                     text = voucher.title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 40.dp)
                         .clickable { isFlipped = true }
                 )
 
-                Spacer(modifier = Modifier.weight(1f))
-
                 if (onRedeemClick != null) {
-                    Button(
-                        onClick = onRedeemClick,
+                    Spacer(modifier = Modifier.height(12.dp))
+                    EcoButton(
+                        text = "Request Voucher (${voucher.coinCost} Coins)",
+                        onClick = onRedeemClick
+                    )
+                } else {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(vertical = 6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Request Voucher (${voucher.coinCost} Coins)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
+                        Text(
+                            text = voucher.description ?: "Tap card to view terms & details",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        StatusBadge(text = "LIVE IN WALLET", color = EcoEmerald500)
                     }
                 }
             }
         } else {
-            // BACK: Full Title & Description (NO voucher number or PIN)
+            // BACK: Full Title, Description & Exchange Summary
             LiquidGlassCard(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .heightIn(min = 285.dp)
                     .graphicsLayer { rotationY = 180f }
                     .clickable { isFlipped = false },
-                cornerRadius = 18.dp,
+                cornerRadius = 20.dp,
                 highlightColor = EcoEmerald400
             ) {
                 Row(
@@ -1940,42 +2043,57 @@ fun FlippableVoucherCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(voucher.brandName, color = LeafCoinGold, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    Text("Tap to flip ↻", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    StatusBadge(text = voucher.brandName.uppercase(), color = LeafCoinGold)
+                    Text("Tap to flip ↻", color = MaterialTheme.colorScheme.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = voucher.title,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(modifier = Modifier.height(6.dp))
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
                         text = voucher.description ?: "Valid on EcoVision partner zero-waste products.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp,
-                        lineHeight = 16.sp
+                        lineHeight = 18.sp,
+                        modifier = Modifier.padding(12.dp)
                     )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Value: ₹$worthRupees (10 Coins = ₹1)",
+                        color = EcoEmerald500,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${voucher.coinCost} Coins",
+                        color = LeafCoinGold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
                 if (onRedeemClick != null) {
-                    Button(
-                        onClick = onRedeemClick,
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(vertical = 6.dp)
-                    ) {
-                        Text("Request Voucher (${voucher.coinCost} Coins)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    EcoButton(
+                        text = "Request Voucher (${voucher.coinCost} Coins)",
+                        onClick = onRedeemClick
+                    )
                 }
             }
         }
@@ -2150,9 +2268,24 @@ fun ProofViewerDialog(
     onApprove: () -> Unit,
     onReject: () -> Unit
 ) {
-    val proofUrl = profile.kycDocumentUrl
+    val proofUrl = profile.kycDocumentUrl?.takeIf { it.isNotBlank() }
         ?: if (profile.role == "agent") "https://images.unsplash.com/photo-1558981806-ec527fa84c39?w=800"
         else "https://images.unsplash.com/photo-1554415707-9e49fe74a659?w=800"
+
+    val decodedBase64Bitmap = remember(proofUrl) {
+        if (proofUrl.startsWith("data:image/") && proofUrl.contains("base64,")) {
+            try {
+                val b64 = proofUrl.substringAfter("base64,")
+                val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            } catch (_: Exception) {
+                null
+            }
+        } else {
+            null
+        }
+    }
+    var proofLoadError by remember(proofUrl) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2198,12 +2331,28 @@ fun ProofViewerDialog(
                         .border(1.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
                     contentAlignment = Alignment.Center
                 ) {
-                    AsyncImage(
-                        model = proofUrl,
-                        contentDescription = "Uploaded Proof Document",
-                        modifier = Modifier.fillMaxSize(),
-                        contentScale = ContentScale.Fit
-                    )
+                    if (decodedBase64Bitmap != null) {
+                        androidx.compose.foundation.Image(
+                            bitmap = decodedBase64Bitmap,
+                            contentDescription = "Uploaded Proof Document",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit
+                        )
+                    } else if (!proofLoadError) {
+                        AsyncImage(
+                            model = proofUrl,
+                            contentDescription = "Uploaded Proof Document",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit,
+                            onError = { proofLoadError = true }
+                        )
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(16.dp)) {
+                            Icon(Icons.Default.BrokenImage, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(40.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text("Unable to load proof image", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                        }
+                    }
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))

@@ -50,6 +50,9 @@ fun MarketplaceScreen(
 
     var products by remember { mutableStateOf<List<MarketplaceProduct>>(emptyList()) }
     var bargainOffers by remember { mutableStateOf<List<BargainOffer>>(emptyList()) }
+    var productLikes by remember { mutableStateOf<List<ProductLike>>(emptyList()) }
+    var productReviews by remember { mutableStateOf<List<ProductReview>>(emptyList()) }
+    var allOrders by remember { mutableStateOf<List<MarketplaceOrder>>(emptyList()) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     var isLoading by remember { mutableStateOf(true) }
@@ -58,6 +61,9 @@ fun MarketplaceScreen(
         scope.launch {
             products = SupabaseClient.getMarketplaceProducts()
             bargainOffers = SupabaseClient.getBargainOffers()
+            productLikes = SupabaseClient.getProductLikes()
+            productReviews = SupabaseClient.getProductReviews()
+            allOrders = SupabaseClient.getAllMarketplaceOrders()
             isLoading = false
         }
     }
@@ -259,6 +265,13 @@ fun MarketplaceScreen(
                     items(filteredProducts, key = { it.id }, contentType = { "store_product" }) { item ->
                         val inStock = item.effectiveInStock
                         val isMine = item.sellerId == uid
+                        val itemLikes = productLikes.filter { it.productId == item.id }
+                        val isLikedByMe = uid != null && itemLikes.any { it.userId == uid }
+                        val itemReviews = productReviews.filter { it.productId == item.id }
+                        val avgRating = if (itemReviews.isNotEmpty()) itemReviews.map { it.rating }.average() else 0.0
+                        val soldCount = allOrders.count {
+                            it.status.lowercase() != "cancelled" && it.itemsSummary.contains(item.title, ignoreCase = true)
+                        }
                         FadeSlideIn {
                             Surface(
                                 color = MaterialTheme.colorScheme.surface,
@@ -346,6 +359,37 @@ fun MarketplaceScreen(
                                                 }
                                             }
                                         }
+
+                                        // Like pill (top-right)
+                                        Surface(
+                                            color = if (isLikedByMe) CoralRed.copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.62f),
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(6.dp)
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .clickable(enabled = !isMine && uid != null) {
+                                                    val userId = uid ?: return@clickable
+                                                    scope.launch {
+                                                        SupabaseClient.toggleProductLike(item.id, userId)
+                                                        productLikes = SupabaseClient.getProductLikes()
+                                                    }
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isLikedByMe) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                                    contentDescription = "Like",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(3.dp))
+                                                Text("${itemLikes.size}", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
                                     }
 
                                     Column(modifier = Modifier.padding(11.dp)) {
@@ -366,6 +410,25 @@ fun MarketplaceScreen(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Default.Star, null, tint = LeafCoinGold, modifier = Modifier.size(12.dp))
+                                            Text(
+                                                text = if (itemReviews.isNotEmpty()) "${String.format(java.util.Locale.US, "%.1f", avgRating)} (${itemReviews.size})" else "New",
+                                                fontSize = 10.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "• $soldCount sold",
+                                                fontSize = 10.sp,
+                                                color = EcoEmerald500,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                         Spacer(modifier = Modifier.height(8.dp))
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),

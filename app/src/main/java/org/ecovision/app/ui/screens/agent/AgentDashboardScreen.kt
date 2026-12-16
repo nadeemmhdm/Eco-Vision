@@ -337,11 +337,29 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
         }
     }
 
-    fun dialPhone(phone: String?) {
-        val cleanPhone = phone?.takeIf { it.isNotBlank() } ?: "+919847012345"
-        try {
-            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanPhone")))
-        } catch (_: Exception) {}
+    fun dialUser(userId: String?, knownPhone: String?) {
+        val direct = knownPhone?.takeIf { it.isNotBlank() }
+        if (direct != null) {
+            try {
+                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$direct")))
+            } catch (_: Exception) {}
+            return
+        }
+        val uid = userId?.takeIf { it.isNotBlank() }
+        if (uid == null) {
+            SessionManager.showPopup("Phone Unavailable", "Customer phone number is not available for this order.", PopupType.WARNING)
+            return
+        }
+        scope.launch {
+            val remotePhone = SupabaseClient.findProfileById(uid)?.mobile?.takeIf { it.isNotBlank() }
+            if (remotePhone != null) {
+                try {
+                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$remotePhone")))
+                } catch (_: Exception) {}
+            } else {
+                SessionManager.showPopup("Phone Unavailable", "Customer phone number is not recorded yet.", PopupType.WARNING)
+            }
+        }
     }
 
     LaunchedEffect(profile?.id, realtimeTick) {
@@ -442,26 +460,53 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                         if (needsAcceptance) {
                             Spacer(modifier = Modifier.height(10.dp))
                             AnimatedSwipeToAcceptButton(
-                                text = "Swipe to Accept Order",
-                                thumbColor = TechBlue,
-                                trackColor = TechBlue.copy(alpha = 0.14f),
-                                onSwiped = { orderPendingConfirm = order }
-                            )
-                        } else if (nextStatusPair != null) {
-                            Spacer(modifier = Modifier.height(10.dp))
-                            EcoButton(
-                                text = nextStatusPair.second,
-                                icon = Icons.Default.LocalShipping,
-                                onClick = {
-                                    scope.launch {
-                                        SupabaseClient.updateMarketplaceOrderStatus(order.id, nextStatusPair.first, profile, agentDetails)
-                                        val msg = "Order #${order.id.take(8).uppercase()} is now ${nextStatusPair.first.replace("_", " ").uppercase()}."
-                                        SessionManager.notifyEvent(context, "Order Status Updated!", msg, PopupType.SUCCESS, pushNotification = true)
-                                        popupNotice = "Order Status Updated!" to msg
-                                        refresh()
+                                text = if (profile?.kycStatus == "verified") "Swipe to Accept Order" else "KYC Required to Accept",
+                                thumbColor = if (profile?.kycStatus == "verified") TechBlue else LeafCoinGold,
+                                trackColor = (if (profile?.kycStatus == "verified") TechBlue else LeafCoinGold).copy(alpha = 0.14f),
+                                onSwiped = {
+                                    if (profile?.kycStatus == "verified") {
+                                        orderPendingConfirm = order
+                                    } else {
+                                        SessionManager.showPopup(
+                                            "KYC Verification Required",
+                                            "Complete Admin KYC verification in Profile & Account before accepting orders.",
+                                            PopupType.WARNING
+                                        )
                                     }
                                 }
                             )
+                        } else if (nextStatusPair != null) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = { dialUser(order.buyerId, order.buyer?.mobile) },
+                                    modifier = Modifier.weight(0.9f).heightIn(min = 48.dp),
+                                    shape = RoundedCornerShape(999.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(Icons.Default.Phone, null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Call", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                                }
+                                EcoButton(
+                                    text = nextStatusPair.second,
+                                    icon = Icons.Default.LocalShipping,
+                                    modifier = Modifier.weight(1.5f),
+                                    onClick = {
+                                        scope.launch {
+                                            SupabaseClient.updateMarketplaceOrderStatus(order.id, nextStatusPair.first, profile, agentDetails)
+                                            val msg = "Order #${order.id.take(8).uppercase()} is now ${nextStatusPair.first.replace("_", " ").uppercase()}."
+                                            SessionManager.notifyEvent(context, "Order Status Updated!", msg, PopupType.SUCCESS, pushNotification = true)
+                                            popupNotice = "Order Status Updated!" to msg
+                                            refresh()
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -511,46 +556,105 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(text = "Address: ${req.pickupAddress}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
                         Text(text = "Est. Weight: ${req.totalEstimatedWeight} kg • Est. ₹${req.totalEstimatedAmount.toInt()}", color = LeafCoinGold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        // Pickup Progress Stepper (Assigned -> On the Way -> At Doorstep)
+                        val progressSteps = listOf(
+                            "agent_assigned" to "Assigned",
+                            "on_the_way" to "On the Way",
+                            "at_doorstep" to "At Doorstep"
+                        )
+                        val activeStepIdx = progressSteps.indexOfFirst { it.first == req.status }.let { if (it == -1) 0 else it }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            progressSteps.forEachIndexed { idx, (stepKey, stepLabel) ->
+                                val reached = idx <= activeStepIdx
+                                Surface(
+                                    color = if (reached) EcoEmerald600.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (reached) EcoEmerald500 else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            if (req.status != stepKey) {
+                                                scope.launch {
+                                                    SupabaseClient.updatePickupProgress(req.id, stepKey)
+                                                    SessionManager.showPopup(
+                                                        "Progress Updated",
+                                                        "Pickup status changed to $stepLabel.",
+                                                        PopupType.INFO
+                                                    )
+                                                    refresh()
+                                                }
+                                            }
+                                        }
+                                ) {
+                                    Text(
+                                        text = stepLabel,
+                                        color = if (reached) EcoEmerald500 else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             OutlinedButton(
-                                onClick = { dialPhone(req.user?.mobile) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(12.dp)
+                                onClick = { dialUser(req.userId, req.user?.mobile) },
+                                modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                             ) {
                                 Icon(Icons.Default.Phone, null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Call")
+                                Text("Call User", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
-                            if (req.status == "agent_assigned") {
+                            if (req.status == "agent_assigned" || req.status == "on_the_way") {
+                                val nextStatus = if (req.status == "agent_assigned") "on_the_way" else "at_doorstep"
+                                val nextLabel = if (req.status == "agent_assigned") "Start En Route" else "At Doorstep"
                                 OutlinedButton(
                                     onClick = {
                                         scope.launch {
-                                            SupabaseClient.markAtDoorstep(req.id)
-                                            SessionManager.showPopup("Arrived at Doorstep", "Citizen notified you are at the doorstep.", PopupType.INFO)
+                                            SupabaseClient.updatePickupProgress(req.id, nextStatus)
+                                            SessionManager.showPopup(
+                                                "Progress Updated",
+                                                if (nextStatus == "at_doorstep") "Citizen notified you are at the doorstep." else "Citizen notified you are on the way.",
+                                                PopupType.INFO
+                                            )
                                             refresh()
                                         }
                                     },
-                                    modifier = Modifier.weight(1.1f),
-                                    shape = RoundedCornerShape(12.dp)
+                                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                                 ) {
-                                    Text("At Doorstep", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(nextLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                             }
-                            Button(
-                                onClick = {
-                                    selectedPickupForWeighing = req
-                                    actualScaleWeight = "${req.totalEstimatedWeight}"
-                                },
-                                modifier = Modifier.weight(1.3f),
-                                colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Icon(Icons.Default.Balance, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Weigh", color = Color.White, fontWeight = FontWeight.Bold)
-                            }
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        EcoButton(
+                            text = "Weigh & Complete",
+                            icon = Icons.Default.Balance,
+                            onClick = {
+                                selectedPickupForWeighing = req
+                                actualScaleWeight = "${req.totalEstimatedWeight}"
+                            }
+                        )
                     }
                 }
             }
@@ -612,10 +716,20 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                         Spacer(modifier = Modifier.height(10.dp))
 
                         AnimatedSwipeToAcceptButton(
-                            text = "Swipe to Accept Pickup",
-                            thumbColor = EcoEmerald600,
-                            trackColor = EcoEmerald600.copy(alpha = 0.14f),
-                            onSwiped = { pickupPendingConfirm = req }
+                            text = if (profile?.kycStatus == "verified") "Swipe to Accept Pickup" else "KYC Required to Accept",
+                            thumbColor = if (profile?.kycStatus == "verified") EcoEmerald600 else LeafCoinGold,
+                            trackColor = (if (profile?.kycStatus == "verified") EcoEmerald600 else LeafCoinGold).copy(alpha = 0.14f),
+                            onSwiped = {
+                                if (profile?.kycStatus == "verified") {
+                                    pickupPendingConfirm = req
+                                } else {
+                                    SessionManager.showPopup(
+                                        "KYC Verification Required",
+                                        "Complete Admin KYC verification in Profile & Account before accepting pickup requests.",
+                                        PopupType.WARNING
+                                    )
+                                }
+                            }
                         )
                     }
                 }

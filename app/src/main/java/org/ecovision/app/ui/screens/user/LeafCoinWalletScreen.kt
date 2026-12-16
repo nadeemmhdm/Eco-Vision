@@ -69,20 +69,18 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
     val cashEquivalent = userCoins / 10.0
 
     fun refresh() {
-        if (profile != null) {
-            scope.launch {
-                isLoadingVouchers = true
-                transactions = SupabaseClient.getLeafCoinTransactions(profile!!.id)
-                availableVouchers = SupabaseClient.getVouchers()
-                val allCashRedemptions = SupabaseClient.getCashRedemptions()
-                cashRedemptions = allCashRedemptions.filter { it.userId == profile!!.id }
+        val currentUser = profile ?: return
+        scope.launch {
+            isLoadingVouchers = true
+            launch { SessionManager.refreshProfile(forceRefresh = true) }
+            transactions = SupabaseClient.getLeafCoinTransactions(currentUser.id)
+            availableVouchers = SupabaseClient.getVouchers()
+            val allCashRedemptions = SupabaseClient.getCashRedemptions()
+            cashRedemptions = allCashRedemptions.filter { it.userId == currentUser.id }
 
-                val allVoucherRedemptions = SupabaseClient.getVoucherRedemptions()
-                myVoucherRedemptions = allVoucherRedemptions.filter { it.userId == profile!!.id }
-                isLoadingVouchers = false
-
-                SessionManager.refreshProfile()
-            }
+            val allVoucherRedemptions = SupabaseClient.getVoucherRedemptions()
+            myVoucherRedemptions = allVoucherRedemptions.filter { it.userId == currentUser.id }
+            isLoadingVouchers = false
         }
     }
 
