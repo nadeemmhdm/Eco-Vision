@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.ecovision.app.data.*
 import org.ecovision.app.theme.*
@@ -61,12 +62,12 @@ fun MarketplaceScreen(
 
     fun refresh() {
         scope.launch {
-            kotlinx.coroutines.coroutineScope {
-                val pDef = kotlinx.coroutines.async { SupabaseClient.getMarketplaceProducts() }
-                val bDef = kotlinx.coroutines.async { SupabaseClient.getBargainOffers() }
-                val lDef = kotlinx.coroutines.async { SupabaseClient.getProductLikes() }
-                val rDef = kotlinx.coroutines.async { SupabaseClient.getProductReviews() }
-                val oDef = kotlinx.coroutines.async { SupabaseClient.getAllMarketplaceOrders() }
+            coroutineScope {
+                val pDef = async { SupabaseClient.getMarketplaceProducts() }
+                val bDef = async { SupabaseClient.getBargainOffers() }
+                val lDef = async { SupabaseClient.getProductLikes() }
+                val rDef = async { SupabaseClient.getProductReviews() }
+                val oDef = async { SupabaseClient.getAllMarketplaceOrders() }
                 products = pDef.await()
                 bargainOffers = bDef.await()
                 productLikes = lDef.await()

@@ -34,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import org.ecovision.app.data.*
@@ -79,11 +80,11 @@ fun AdminDashboardScreen(
     fun refresh(showLoader: Boolean = true) {
         scope.launch {
             if (showLoader) isRefreshing = true
-            kotlinx.coroutines.coroutineScope {
-                val pDef = kotlinx.coroutines.async { SupabaseClient.getAllProfiles() }
-                val vDef = kotlinx.coroutines.async { SupabaseClient.getVouchers() }
-                val cDef = kotlinx.coroutines.async { SupabaseClient.getCashRedemptions() }
-                val vrDef = kotlinx.coroutines.async { SupabaseClient.getVoucherRedemptions() }
+            coroutineScope {
+                val pDef = async { SupabaseClient.getAllProfiles() }
+                val vDef = async { SupabaseClient.getVouchers() }
+                val cDef = async { SupabaseClient.getCashRedemptions() }
+                val vrDef = async { SupabaseClient.getVoucherRedemptions() }
                 profiles = pDef.await()
                 vouchers = vDef.await()
                 cashRedemptions = cDef.await()
