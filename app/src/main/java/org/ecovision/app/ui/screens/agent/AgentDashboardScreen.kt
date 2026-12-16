@@ -217,6 +217,7 @@ fun AgentDashboardScreen(
                     GlassCard(
                         modifier = Modifier
                             .weight(1f)
+                            .height(148.dp)
                             .clickable { onNavigateToPickups() }
                     ) {
                         Icon(Icons.Default.LocalShipping, null, tint = EcoEmerald500, modifier = Modifier.size(28.dp))
@@ -237,6 +238,7 @@ fun AgentDashboardScreen(
                     GlassCard(
                         modifier = Modifier
                             .weight(1f)
+                            .height(148.dp)
                             .clickable { onNavigateToHistory() }
                     ) {
                         Icon(Icons.Default.Inventory, null, tint = LeafCoinGold, modifier = Modifier.size(28.dp))

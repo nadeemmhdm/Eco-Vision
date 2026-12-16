@@ -420,10 +420,7 @@ fun EcoHeader(
                     // Auto/Light/Dark Theme Switcher Quick Toggle
                     IconButton(
                         onClick = { SessionManager.toggleThemeMode() },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
                             imageVector = when (themeMode) {
@@ -1824,7 +1821,7 @@ fun FlippableVoucherCard(
 
     Box(
         modifier = modifier
-            .height(255.dp)
+            .height(300.dp)
             .graphicsLayer {
                 rotationY = rotation
                 cameraDistance = 12f * density
@@ -1840,7 +1837,7 @@ fun FlippableVoucherCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(96.dp)
+                        .height(140.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                         .clickable { isFlipped = true },
@@ -1857,13 +1854,13 @@ fun FlippableVoucherCard(
                         Icon(Icons.Default.CardGiftcard, null, tint = LeafCoinGold, modifier = Modifier.size(36.dp))
                     }
                     Surface(
-                        color = Color.Black.copy(alpha = 0.65f),
+                        color = Color.Black.copy(alpha = 0.35f),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(6.dp)
+                            .padding(4.dp)
                     ) {
-                        Text("Tap for details ↺", color = Color.White, fontSize = 9.sp, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        Text("Details ↺", color = Color.White, fontSize = 8.sp, modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp))
                     }
                 }
 
@@ -1910,6 +1907,7 @@ fun FlippableVoucherCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 40.dp)
                         .clickable { isFlipped = true }
                 )
 
@@ -2425,10 +2423,7 @@ fun NotificationBellButton(
     ) {
         IconButton(
             onClick = onClick,
-            modifier = Modifier
-                .size(36.dp)
-                .clip(CircleShape)
-                .background(containerColor)
+            modifier = Modifier.size(36.dp)
         ) {
             Icon(
                 imageVector = if (unreadCount > 0) Icons.Default.NotificationsActive else Icons.Default.Notifications,

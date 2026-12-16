@@ -1,4 +1,6 @@
-# 🍃 EcoVision — AI-Powered Smart Waste Management & Circular Economy Platform
+# EcoVision
+
+**AI-Powered Smart Waste Management & Circular Economy Platform**
 
 [![Build EcoVision Android App](https://github.com/nadeemmhdm/Eco-Vision/actions/workflows/android-build.yml/badge.svg)](https://github.com/nadeemmhdm/Eco-Vision/actions)
 [![Platform](https://img.shields.io/badge/Platform-Android-3DDC84.svg?logo=android&logoColor=white)](https://developer.android.com/)
@@ -6,36 +8,55 @@
 [![Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203-4285F4.svg?logo=jetpackcompose&logoColor=white)](https://developer.android.com/jetpack/compose)
 [![Backend](https://img.shields.io/badge/Backend-Supabase-3ECF8E.svg?logo=supabase&logoColor=white)](https://supabase.com/)
 
-> **"Don't just classify waste. Price it and move it."**  
+>**"Don't just classify waste. Price it and move it."**
 > EcoVision connects households, doorstep pickup agents, recycling companies, and platform governance into one unified, verified loop.
 
-### 📥 Download Android App (APK)
+## Overview
+
+EcoVision is a native Android platform (Kotlin, Jetpack Compose) that digitises the full waste-recycling chain: households scan and sell waste, verified agents collect and weigh it at the doorstep, a godown acceptance gate certifies stock, and recycling companies buy verified lots in bulk. A Supabase backend and an Admin governance desk keep every step audited.
+
+## Table of Contents
+
+1. [Overview](#overview)
+2. [Demo Accounts](#demo-accounts)
+3. [System Architecture](#visual-workflow--system-architecture)
+4. [Roles](#core-connected-roles)
+5. [Features](#key-platform-features--workflows)
+6. [Database Schema](#database-schema-supabase--postgres)
+7. [Tech Stack](#tech-stack)
+8. [Build & Run](#building--running)
+9. [Changelog](CHANGELOG.md)
+10. [Contributing](CONTRIBUTING.md)
+
+---
+
+## Download
 [![Download APK](https://img.shields.io/badge/Download-EcoVision%20APK-10B981?style=for-the-badge&logo=android&logoColor=white)](https://github.com/nadeemmhdm/Eco-Vision/releases)
 - **Direct APK Download:** [app-debug.apk (v1.0.1)](https://github.com/nadeemmhdm/Eco-Vision/releases/download/v1.0.1/app-debug.apk)
 - **All Releases:** [GitHub Releases Page](https://github.com/nadeemmhdm/Eco-Vision/releases)
 
-#### 🧪 Fast 1-Tap Test Accounts:
+## Demo Accounts
 | Role | Username | Password | Key Features to Test |
 | :--- | :--- | :--- | :--- |
-| **🛡️ Admin** | `admin` | `ecopass123` | Maintenance Mode toggle, KYC verification desk, Dynamic pricing slabs |
-| **🏠 User** | `adhil` | `userpass123` | AI Waste Scanner, Upcycled P2P store, Virtual bin (₹100 threshold), Leaf Coins |
-| **🚚 Agent** | `rahul_agent` | `agentpass123` | Assigned zone pickups, doorstep scale spot weighing, Godown Stock acceptance gate |
-| **🏭 Company** | `greenloop_co` | `companypass123` | B2B godown stock feed, pooled multi-household lots, bulk purchase manifest & ESG |
+| **Admin** | `admin` | `ecopass123` | Maintenance Mode toggle, KYC verification desk, Dynamic pricing slabs |
+| **User** | `adhil` | `userpass123` | AI Waste Scanner, Upcycled P2P store, Virtual bin (₹100 threshold), Leaf Coins |
+| **Agent** | `rahul_agent` | `agentpass123` | Assigned zone pickups, doorstep scale spot weighing, Godown Stock acceptance gate |
+| **Company** | `greenloop_co` | `companypass123` | B2B godown stock feed, pooled multi-household lots, bulk purchase manifest & ESG |
 
 ---
 
-## 📱 Visual Workflow & System Architecture
+## Visual Workflow & System Architecture
 
 ```mermaid
 flowchart TD
-    Start["🚀 Open EcoVision App"] --> AuthChoice{"New or Existing?"}
+    Start["Open EcoVision App"] --> AuthChoice{"New or Existing?"}
 
     %% Sign Up Branch
     AuthChoice -->|Sign Up| SignUp["Collect: Name, Username, Mobile, Password, Role"]
     SignUp --> RoleCheck{"Role == Agent?"}
     RoleCheck -->|Yes| AddVehicle["Enter Vehicle Number & Zone"]
-    RoleCheck -->|No| RefCheck["Optional Referral Code ➔ Bonus Leaf Coins 🍃"]
-    AddVehicle --> SaveUser["Save to Database ➔ Pending Admin Verify"]
+    RoleCheck -->|No| RefCheck["Optional Referral Code → Bonus Leaf Coins"]
+    AddVehicle --> SaveUser["Save to Database → Pending Admin Verify"]
     RefCheck --> SaveUser
     SaveUser --> AdminVerify
 
@@ -50,7 +71,7 @@ flowchart TD
     VerifyPass --> DashboardRouter
 
     %% Admin Subgraph
-    subgraph ADMIN["🛡️ ADMIN DASHBOARD"]
+    subgraph ADMIN["ADMIN DASHBOARD"]
         AdminVerify["Verify Users, Companies & Agents + Vehicle No."]
         AdminConfig["Set Live Market Rates, Min Pickup Limit, Agent Areas & Allowed Days"]
         AdminMonitor["Monitor Total Waste, Godown Stock & Agent Reports"]
@@ -58,20 +79,20 @@ flowchart TD
     end
 
     %% User Subgraph
-    subgraph USER["🏠 USER DASHBOARD — Household / Seller"]
-        ScanWaste["📷 Scan Waste via AI Camera"]
+    subgraph USER["USER DASHBOARD — Household / Seller"]
+        ScanWaste["Scan Waste via AI Camera"]
         AIResult["AI Identifies Material, Confidence & DIY/Upcycle Ideas"]
         LowConf{"Confidence < 70%?"}
         ManualEdit["User Confirms / Edits Category"]
         UserPath{"Choose Action"}
-        CalcEst["Enter Est. Weight ➔ Show Est. Amount + Scale Disclaimer"]
+        CalcEst["Enter Est. Weight → Show Est. Amount + Scale Disclaimer"]
         MinCheck{"Amount >= Min Limit?"}
         VirtualBin["Save to Virtual Bin & Accumulate"]
-        ReqPickup["📍 Request Pickup + View Area Agent & Vehicle No."]
+        ReqPickup["Request Pickup + View Area Agent & Vehicle No."]
         ListUpcycle["List Upcycled Product in Marketplace"]
-        Bargain["💬 Other Users Bargain Price & Buy"]
-        RateAgent["⭐ Rate & Public Review Agent within 12 Hrs + Report Option"]
-        LeafWallet["🍃 Leaf Coins Wallet: Earn by Weight & Referrals ➔ Redeem Cash/Voucher"]
+        Bargain["Other Users Bargain Price & Buy"]
+        RateAgent["Rate & Public Review Agent within 12 Hrs + Report Option"]
+        LeafWallet["Leaf Coins Wallet: Earn by Weight & Referrals → Redeem Cash/Voucher"]
 
         ScanWaste --> AIResult --> LowConf
         LowConf -->|Yes| ManualEdit --> UserPath
@@ -83,22 +104,22 @@ flowchart TD
     end
 
     %% Agent Subgraph
-    subgraph AGENT["🚚 AGENT DASHBOARD — Pickup & Godown"]
+    subgraph AGENT["AGENT DASHBOARD — Pickup & Godown"]
         FilterJobs["View Requests in Assigned Area & Allowed Days Only"]
         AcceptJob["Accept Pickup Request — Atomic Lock"]
-        SpotVerify["At Doorstep: User Matches Vehicle No. ➔ Agent Weighs on Scale"]
-        UpdatePrice["Update Actual Weight & Final Price ➔ Syncs to User Dashboard"]
-        PayUser["Pay Cash to User ➔ User Earns Leaf Coins 🍃"]
+        SpotVerify["At Doorstep: User Matches Vehicle No. → Agent Weighs on Scale"]
+        UpdatePrice["Update Actual Weight & Final Price → Syncs to User Dashboard"]
+        PayUser["Pay Cash to User → User Earns Leaf Coins"]
         GodownEntry["Move Waste to Godown & Click 'Accept to Godown Stock'"]
 
         FilterJobs --> AcceptJob --> SpotVerify --> UpdatePrice --> PayUser --> GodownEntry
     end
 
     %% Company Subgraph
-    subgraph COMPANY["🏭 COMPANY DASHBOARD — Waste Buyers"]
+    subgraph COMPANY["COMPANY DASHBOARD — Waste Buyers"]
         ViewStock["View ONLY Godown-Accepted Verified Stock"]
         BulkSelect["Select Multiple Users' Collected Waste by Category"]
-        BulkBuy["🛒 Single Bulk Purchase Order & Settlement"]
+        BulkBuy["Single Bulk Purchase Order & Settlement"]
 
         ViewStock --> BulkSelect --> BulkBuy
     end
@@ -116,22 +137,22 @@ flowchart TD
     GodownEntry -->|Verified Stock Visible| ViewStock
 ```
 
-> 🔍 *Interactive vector version available at [docs/workflow-diagram.svg](docs/workflow-diagram.svg).*
+> An interactive vector version is available at [docs/workflow-diagram.svg](docs/workflow-diagram.svg).
 
 ---
 
-## 🌟 Core Connected Roles
+## Core Connected Roles
 
 | Role | Interface & Controls |
 | :--- | :--- |
-| **🛡️ Platform Admin** | Master **Maintenance Mode switchboard**, KYC document verification desk (Aadhaar/GST/CIN), Agent **Vehicle Photo vs License Plate matching**, dynamic **Weight-Tier Pricing Slab engine**, and dispute resolution. |
-| **🏠 Households (Sellers)** | **AI Waste Scanner** with YOLOv8 & Google Vision inference, instant DIY upcycle suggestions, **Upcycled P2P Store** with price negotiation (bargain), **Virtual Bin** with minimum pickup threshold rule, doorstep vehicle verification, and **Leaf Coin rewards**. |
-| **🚚 Pickup Agents** | Geographic zone (Pincode) & schedule (allowed days) filtering, pickup acceptance with **atomic locking**, doorstep **physical scale spot weighing & price revision**, cash payout, and **Godown Stock Acceptance gate**. |
-| **🏭 Buyer Companies** | B2B verified feed (only godown-accepted inventory), **multi-household bulk lot pooling**, single checkout with automated manifests (`EV-MANIFEST-XXXX`), and ESG carbon offset impact calculation. |
+| **Platform Admin** | Master **Maintenance Mode switchboard**, KYC document verification desk (Aadhaar/GST/CIN), Agent **Vehicle Photo vs License Plate matching**, dynamic **Weight-Tier Pricing Slab engine**, and dispute resolution. |
+| **Households (Sellers)** | **AI Waste Scanner** with YOLOv8 & Google Vision inference, instant DIY upcycle suggestions, **Upcycled P2P Store** with price negotiation (bargain), **Virtual Bin** with minimum pickup threshold rule, doorstep vehicle verification, and **Leaf Coin rewards**. |
+| **Pickup Agents** | Geographic zone (Pincode) & schedule (allowed days) filtering, pickup acceptance with **atomic locking**, doorstep **physical scale spot weighing & price revision**, cash payout, and **Godown Stock Acceptance gate**. |
+| **Buyer Companies** | B2B verified feed (only godown-accepted inventory), **multi-household bulk lot pooling**, single checkout with automated manifests (`EV-MANIFEST-XXXX`), and ESG carbon offset impact calculation. |
 
 ---
 
-## ⚡ Key Platform Features & Workflows
+## Key Platform Features & Workflows
 
 ### 1. Adaptive 2-Step Sign-In & Security Center
 - **Step 1:** Enter Username or 10-digit Indian Mobile (`+91`).
@@ -158,7 +179,7 @@ flowchart TD
 - Agent enters exact physical scale weight, which triggers a **real-time recalculation of final cash payout** via weight-tier slabs.
 
 ### 5. Godown Inventory Gate (Critical B2B Safety)
-- Agents transport waste to the central godown and click **"Accept to Godown Stock"**.
+- Agents transport waste to the central godown and click**"Accept to Godown Stock"**.
 - Waste is **completely invisible to buyer companies** until godown verification is executed.
 
 ### 6. Trust & 12-Hour Exclusive Rating Window
@@ -175,7 +196,7 @@ flowchart TD
 
 ---
 
-## 🗄️ Database Schema (Supabase / Postgres)
+## Database Schema (Supabase / Postgres)
 
 The backend runs on Supabase (PostgreSQL 17) with the following relational schema:
 - `platform_settings`: Maintenance mode status, roles, notice, thresholds, and coin exchange rates.
@@ -185,7 +206,7 @@ The backend runs on Supabase (PostgreSQL 17) with the following relational schem
 - `waste_categories`: Material definitions, base rates, recyclability flags, and DIY suggestions.
 - `weight_pricing_slabs`: Dynamic tier-based rates per kg (e.g. 1-5 kg, 5-20 kg, 20+ kg).
 - `virtual_bin_items`: Household uncollected waste items with AI confidence metrics.
-- `pickup_requests`: Doorstep collection lifecycle states (`requested` ➔ `agent_assigned` ➔ `at_doorstep` ➔ `spot_weighed` ➔ `completed`).
+- `pickup_requests`: Doorstep collection lifecycle states (`requested`  `agent_assigned`  `at_doorstep`  `spot_weighed`  `completed`).
 - `godown_inventory`: Warehouse stock items guarded by `pending_acceptance` and `godown_accepted` gates.
 - `bulk_orders`: B2B procurement lots with automated manifest identifiers and ESG carbon offset calculations.
 - `marketplace_products` & `bargain_offers`: Peer-to-peer upcycled craft listings and interactive bargaining.
@@ -194,7 +215,7 @@ The backend runs on Supabase (PostgreSQL 17) with the following relational schem
 
 ---
 
-## 🛠️ Tech Stack
+## Tech Stack
 
 - **UI Framework:** Android Jetpack Compose (Kotlin 2.0.21, Compose Compiler, Material 3)
 - **Theme:** Google Stitch inspired modern Dark & Light eco-canvas (`#0A0F1D`, Emerald `#10B981`, Leaf Gold `#F59E0B`)
@@ -206,7 +227,7 @@ The backend runs on Supabase (PostgreSQL 17) with the following relational schem
 
 ---
 
-## 🚀 Building & Running
+## Building & Running
 
 ### Prerequisites
 - JDK 21 (Temurin / OpenJDK)
@@ -215,8 +236,8 @@ The backend runs on Supabase (PostgreSQL 17) with the following relational schem
 ### Local Build
 ```bash
 # Clone the repository
-git clone https://github.com/nadeem/EcoVision-Android.git
-cd EcoVision-Android
+git clone https://github.com/nadeemmhdm/Eco-Vision.git
+cd Eco-Vision
 
 # Grant execute permissions
 chmod +x gradlew
@@ -237,10 +258,10 @@ Every push to `main` or release tag triggers `.github/workflows/android-build.ym
 
 ---
 
-## 👥 Team
+## Team
 - **Team Alif:** Abshir · Afra · Nadeem · Yaseen
 
 ---
 
-## 📄 License
+## License
 This project is licensed under the Apache 2.0 License.

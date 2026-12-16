@@ -4,18 +4,18 @@ This document describes the complete end-to-end platform architecture and transa
 
 ---
 
-## 🗺️ System Flowchart
+## System Flowchart
 
 ```mermaid
 flowchart TD
-    Start["🚀 Open EcoVision App"] --> AuthChoice{"New or Existing?"}
+    Start["Open EcoVision App"] --> AuthChoice{"New or Existing?"}
 
     %% Sign Up Branch
     AuthChoice -->|Sign Up| SignUp["Collect: Name, Username, Mobile, Password, Role"]
     SignUp --> RoleCheck{"Role == Agent?"}
     RoleCheck -->|Yes| AddVehicle["Enter Vehicle Number & Zone"]
-    RoleCheck -->|No| RefCheck["Optional Referral Code ➔ Bonus Leaf Coins 🍃"]
-    AddVehicle --> SaveUser["Save to Database ➔ Pending Admin Verify"]
+    RoleCheck -->|No| RefCheck["Optional Referral Code → Bonus Leaf Coins"]
+    AddVehicle --> SaveUser["Save to Database → Pending Admin Verify"]
     RefCheck --> SaveUser
     SaveUser --> AdminVerify
 
@@ -30,7 +30,7 @@ flowchart TD
     VerifyPass --> DashboardRouter
 
     %% Admin Subgraph
-    subgraph ADMIN["🛡️ ADMIN DASHBOARD"]
+    subgraph ADMIN["ADMIN DASHBOARD"]
         AdminVerify["Verify Users, Companies & Agents + Vehicle No."]
         AdminConfig["Set Live Market Rates, Min Pickup Limit, Agent Areas & Allowed Days"]
         AdminMonitor["Monitor Total Waste, Godown Stock & Agent Reports"]
@@ -38,20 +38,20 @@ flowchart TD
     end
 
     %% User Subgraph
-    subgraph USER["🏠 USER DASHBOARD — Household / Seller"]
-        ScanWaste["📷 Scan Waste via AI Camera"]
+    subgraph USER["USER DASHBOARD — Household / Seller"]
+        ScanWaste["Scan Waste via AI Camera"]
         AIResult["AI Identifies Material, Confidence & DIY/Upcycle Ideas"]
         LowConf{"Confidence < 70%?"}
         ManualEdit["User Confirms / Edits Category"]
         UserPath{"Choose Action"}
-        CalcEst["Enter Est. Weight ➔ Show Est. Amount + Scale Disclaimer"]
+        CalcEst["Enter Est. Weight → Show Est. Amount + Scale Disclaimer"]
         MinCheck{"Amount >= Min Limit?"}
         VirtualBin["Save to Virtual Bin & Accumulate"]
-        ReqPickup["📍 Request Pickup + View Area Agent & Vehicle No."]
+        ReqPickup["Request Pickup + View Area Agent & Vehicle No."]
         ListUpcycle["List Upcycled Product in Marketplace"]
-        Bargain["💬 Other Users Bargain Price & Buy"]
-        RateAgent["⭐ Rate & Public Review Agent within 12 Hrs + Report Option"]
-        LeafWallet["🍃 Leaf Coins Wallet: Earn by Weight & Referrals ➔ Redeem Cash/Voucher"]
+        Bargain["Other Users Bargain Price & Buy"]
+        RateAgent["Rate & Public Review Agent within 12 Hrs + Report Option"]
+        LeafWallet["Leaf Coins Wallet: Earn by Weight & Referrals → Redeem Cash/Voucher"]
 
         ScanWaste --> AIResult --> LowConf
         LowConf -->|Yes| ManualEdit --> UserPath
@@ -63,22 +63,22 @@ flowchart TD
     end
 
     %% Agent Subgraph
-    subgraph AGENT["🚚 AGENT DASHBOARD — Pickup & Godown"]
+    subgraph AGENT["AGENT DASHBOARD — Pickup & Godown"]
         FilterJobs["View Requests in Assigned Area & Allowed Days Only"]
         AcceptJob["Accept Pickup Request — Atomic Lock"]
-        SpotVerify["At Doorstep: User Matches Vehicle No. ➔ Agent Weighs on Scale"]
-        UpdatePrice["Update Actual Weight & Final Price ➔ Syncs to User Dashboard"]
-        PayUser["Pay Cash to User ➔ User Earns Leaf Coins 🍃"]
+        SpotVerify["At Doorstep: User Matches Vehicle No. → Agent Weighs on Scale"]
+        UpdatePrice["Update Actual Weight & Final Price → Syncs to User Dashboard"]
+        PayUser["Pay Cash to User → User Earns Leaf Coins"]
         GodownEntry["Move Waste to Godown & Click 'Accept to Godown Stock'"]
 
         FilterJobs --> AcceptJob --> SpotVerify --> UpdatePrice --> PayUser --> GodownEntry
     end
 
     %% Company Subgraph
-    subgraph COMPANY["🏭 COMPANY DASHBOARD — Waste Buyers"]
+    subgraph COMPANY["COMPANY DASHBOARD — Waste Buyers"]
         ViewStock["View ONLY Godown-Accepted Verified Stock"]
         BulkSelect["Select Multiple Users' Collected Waste by Category"]
-        BulkBuy["🛒 Single Bulk Purchase Order & Settlement"]
+        BulkBuy["Single Bulk Purchase Order & Settlement"]
 
         ViewStock --> BulkSelect --> BulkBuy
     end
@@ -98,7 +98,7 @@ flowchart TD
 
 ---
 
-## 📋 Role Responsibilities
+## Role Responsibilities
 
 ### 1. Platform Admin
 - **Governance:** Platform-wide or role-specific Maintenance Mode control with custom downtime notices.

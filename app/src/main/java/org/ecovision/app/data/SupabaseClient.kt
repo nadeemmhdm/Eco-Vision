@@ -368,12 +368,14 @@ object SupabaseClient {
                 setBody(profilePayload)
             }
             val created = if (response.ensureOk("createProfile")) {
+                markProfileSynced(profile.id)
                 try {
                     response.body<List<Profile>>().firstOrNull() ?: profile
                 } catch (_: Exception) {
                     profile
                 }
             } else {
+                markProfileUnsynced(profile.id)
                 profile
             }
             upsertLocalProfile(created)
@@ -413,6 +415,7 @@ object SupabaseClient {
             created
         } catch (e: Exception) {
             Log.w("SupabaseClient", "createProfile exception: ${e.message}")
+            markProfileUnsynced(profile.id)
             // Resilient fallback: return local profile so user is NEVER blocked by network/PGRST errors
             profile
         }
@@ -428,15 +431,93 @@ object SupabaseClient {
                 rawObj
             }
             val resp = httpClient.patch("$REST_URL/profiles") {
-                supabaseHeaders()
+                supabaseHeaders(preferReturn = true)
                 parameter("id", "eq.${profile.id}")
                 contentType(ContentType.Application.Json)
                 setBody(payload)
             }
-            resp.ensureOk("updateProfile")
+            val patched = resp.ensureOk("updateProfile") &&
+                (try { resp.body<List<JsonObject>>().isNotEmpty() } catch (_: Exception) { true })
+            if (patched) {
+                markProfileSynced(profile.id)
+                true
+            } else {
+                // Row missing on the server (signup never synced) -> insert it so Admin can see the account / KYC request
+                pushProfileToCloud(profile)
+            }
         } catch (e: Exception) {
             Log.w("SupabaseClient", "updateProfile exception: ${e.message}")
+            markProfileUnsynced(profile.id)
             false
+        }
+    }
+
+    private fun markProfileUnsynced(id: String) {
+        try {
+            val set = (cachePrefs.getStringSet("unsynced_profile_ids", emptySet()) ?: emptySet()).toMutableSet()
+            set.add(id)
+            cachePrefs.edit().putStringSet("unsynced_profile_ids", set).apply()
+        } catch (_: Exception) {}
+    }
+
+    private fun markProfileSynced(id: String) {
+        try {
+            val set = (cachePrefs.getStringSet("unsynced_profile_ids", emptySet()) ?: emptySet()).toMutableSet()
+            if (set.remove(id)) cachePrefs.edit().putStringSet("unsynced_profile_ids", set).apply()
+        } catch (_: Exception) {}
+    }
+
+    private suspend fun pushProfileToCloud(profile: Profile): Boolean {
+        return try {
+            val payload = JsonObject(
+                jsonConfig.encodeToJsonElement(Profile.serializer(), profile)
+                    .jsonObject
+                    .filterValues { it != JsonNull }
+            )
+            val resp = httpClient.post("$REST_URL/profiles") {
+                supabaseHeaders()
+                header("Prefer", "resolution=merge-duplicates")
+                contentType(ContentType.Application.Json)
+                setBody(payload)
+            }
+            val ok = resp.ensureOk("pushProfileToCloud")
+            if (ok) markProfileSynced(profile.id) else markProfileUnsynced(profile.id)
+            ok
+        } catch (e: Exception) {
+            markProfileUnsynced(profile.id)
+            false
+        }
+    }
+
+    /** Re-sends accounts (and agent/company details) created while offline or when the cloud insert failed. */
+    suspend fun retryUnsyncedProfiles() {
+        val ids = try { cachePrefs.getStringSet("unsynced_profile_ids", emptySet()) ?: emptySet() } catch (_: Exception) { emptySet() }
+        if (ids.isEmpty()) return
+        val local = getAllLocalProfiles()
+        for (id in ids.toList()) {
+            val p = local.firstOrNull { it.id == id } ?: run { markProfileSynced(id); null } ?: continue
+            if (pushProfileToCloud(p)) {
+                inMemoryAgentDetails.firstOrNull { it.agentId == id }?.let { ad ->
+                    try {
+                        httpClient.post("$REST_URL/agent_details") {
+                            supabaseHeaders()
+                            header("Prefer", "resolution=merge-duplicates")
+                            contentType(ContentType.Application.Json)
+                            setBody(JsonObject(jsonConfig.encodeToJsonElement(AgentDetails.serializer(), ad).jsonObject.filterValues { it != JsonNull }))
+                        }
+                    } catch (_: Exception) {}
+                }
+                inMemoryCompanyDetails.firstOrNull { it.companyId == id }?.let { cd ->
+                    try {
+                        httpClient.post("$REST_URL/company_details") {
+                            supabaseHeaders()
+                            header("Prefer", "resolution=merge-duplicates")
+                            contentType(ContentType.Application.Json)
+                            setBody(JsonObject(jsonConfig.encodeToJsonElement(CompanyDetails.serializer(), cd).jsonObject.filterValues { it != JsonNull }))
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
         }
     }
 
@@ -1929,8 +2010,8 @@ object SupabaseClient {
         } catch (_: Exception) { emptyList() }
 
         val result = (bridgeVouchers + nativeVouchers + inMemoryVouchers + cached)
-            .filter { it.isActive }
             .distinctBy { it.id }
+            .filter { it.isActive }
             .sortedBy { it.coinCost }
         if (result.isNotEmpty()) {
             try {
@@ -1940,7 +2021,23 @@ object SupabaseClient {
         return result
     }
 
-    suspend fun createVoucher(voucher: EcoVoucher): Boolean {
+    suspend fun createVoucher(voucher: EcoVoucher): Boolean = saveVoucher(voucher, isNew = true)
+
+    suspend fun updateVoucher(voucher: EcoVoucher): Boolean = saveVoucher(voucher, isNew = false)
+
+    /** Soft delete: an inactive row is synced to every device so stale cached copies disappear everywhere. */
+    suspend fun deleteVoucher(voucher: EcoVoucher): Boolean {
+        val result = saveVoucher(voucher.copy(isActive = false), isNew = false)
+        try {
+            httpClient.delete("$REST_URL/vouchers") {
+                supabaseHeaders()
+                parameter("id", "eq.${voucher.id}")
+            }
+        } catch (_: Exception) {}
+        return result
+    }
+
+    private suspend fun saveVoucher(voucher: EcoVoucher, isNew: Boolean): Boolean {
         inMemoryVouchers.removeAll { it.id == voucher.id }
         inMemoryVouchers.add(0, voucher)
         try {
@@ -1950,22 +2047,35 @@ object SupabaseClient {
             cachePrefs.edit().putString("cached_vouchers", cacheJson.encodeToString(merged)).apply()
         } catch (_: Exception) {}
 
-        upsertBridgeRow(
+        // Cloud bridge row (visible on every device)
+        val bridgeOk = upsertBridgeRow(
             id = voucher.id,
             reasonTag = "__sys_voucher__",
             detailsJson = cacheJson.encodeToString(voucher),
             status = if (voucher.isActive) "active" else "inactive"
         )
-        return try {
-            httpClient.post("$REST_URL/vouchers") {
-                supabaseHeaders()
-                contentType(ContentType.Application.Json)
-                setBody(voucher)
+        // Native vouchers table (if it exists)
+        val nativeOk = if (skipNativeVoucherTable) false else try {
+            val resp = if (isNew) {
+                httpClient.post("$REST_URL/vouchers") {
+                    supabaseHeaders()
+                    contentType(ContentType.Application.Json)
+                    setBody(voucher)
+                }
+            } else {
+                httpClient.patch("$REST_URL/vouchers") {
+                    supabaseHeaders()
+                    parameter("id", "eq.${voucher.id}")
+                    contentType(ContentType.Application.Json)
+                    setBody(voucher)
+                }
             }
-            true
-        } catch (_: Exception) {
-            true
+            resp.ensureOk("saveVoucher.native")
+        } catch (_: Exception) { false }
+        if (!bridgeOk && !nativeOk) {
+            Log.w("SupabaseClient", "saveVoucher: cloud sync FAILED for ${voucher.id}; saved on this device only")
         }
+        return bridgeOk || nativeOk
     }
 
     // --- User Voucher Redemptions (Waiting List & Delivery) ---

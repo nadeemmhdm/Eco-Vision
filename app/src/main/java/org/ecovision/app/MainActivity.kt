@@ -33,6 +33,7 @@ import kotlin.time.Duration.Companion.seconds
 import org.ecovision.app.data.NotificationHelper
 import org.ecovision.app.data.PopupType
 import org.ecovision.app.data.SessionManager
+import org.ecovision.app.data.SupabaseClient
 import org.ecovision.app.theme.*
 import org.ecovision.app.ui.components.AnimatedInAppPopupBanner
 import org.ecovision.app.ui.components.AnimatedNoInternetBanner
@@ -169,6 +170,7 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
                 hasRequestedNotifPermission = true
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
+            SupabaseClient.retryUnsyncedProfiles()
             SessionManager.syncRealtimeState(context)
         }
     }

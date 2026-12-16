@@ -1377,6 +1377,8 @@ fun AdminVouchersScreen(onBack: () -> Unit) {
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
     var showCreateVoucherDialog by remember { mutableStateOf(false) }
+    var editingVoucher by remember { mutableStateOf<EcoVoucher?>(null) }
+    var voucherToDelete by remember { mutableStateOf<EcoVoucher?>(null) }
     var vTitle by remember { mutableStateOf("") }
     var vBrand by remember { mutableStateOf("") }
     var vDesc by remember { mutableStateOf("") }
@@ -1507,10 +1509,35 @@ fun AdminVouchersScreen(onBack: () -> Unit) {
                 }
             } else {
                 items(vouchers, key = { it.id }) { v ->
-                    FlippableVoucherCard(
-                        voucher = v,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        FlippableVoucherCard(
+                            voucher = v,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = {
+                                editingVoucher = v
+                                vTitle = v.title
+                                vBrand = v.brandName
+                                vDesc = v.description ?: ""
+                                vImageUrl = v.imageUrl ?: ""
+                                vCoinCost = v.coinCost.toString()
+                                showCreateVoucherDialog = true
+                            }) {
+                                Icon(Icons.Default.Edit, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Edit", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            TextButton(onClick = { voucherToDelete = v }) {
+                                Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Delete", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1616,11 +1643,11 @@ fun AdminVouchersScreen(onBack: () -> Unit) {
         val costInt = vCoinCost.toIntOrNull() ?: 0
         val calculatedDiscount = costInt / 10.0
         AlertDialog(
-            onDismissRequest = { showCreateVoucherDialog = false },
+            onDismissRequest = { showCreateVoucherDialog = false; editingVoucher = null },
             containerColor = MaterialTheme.colorScheme.surface,
             titleContentColor = MaterialTheme.colorScheme.onSurface,
             textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            title = { Text("Publish Partner Voucher for Wallet", fontWeight = FontWeight.Bold) },
+            title = { Text(if (editingVoucher != null) "Edit Voucher" else "Publish Partner Voucher for Wallet", fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -1678,38 +1705,69 @@ fun AdminVouchersScreen(onBack: () -> Unit) {
                         val brandCopy = vBrand.trim().ifBlank { "EcoPartner" }
                         val descCopy = vDesc.trim().ifBlank { "Valid on zero-waste partner items." }
                         val imgCopy = vImageUrl.trim().ifBlank { "https://images.unsplash.com/photo-1542838132-92c53300491e?w=400" }
+                        val existing = editingVoucher
                         showCreateVoucherDialog = false
+                        editingVoucher = null
                         vTitle = ""
                         vBrand = ""
                         vDesc = ""
                         vImageUrl = "https://images.unsplash.com/photo-1542838132-92c53300491e?w=400"
                         vCoinCost = "100"
                         scope.launch {
-                            val newVoucher = EcoVoucher(
-                                id = UUID.randomUUID().toString(),
+                            val newVoucher = (existing ?: EcoVoucher(id = UUID.randomUUID().toString(), title = titleCopy)).copy(
                                 title = titleCopy,
                                 brandName = brandCopy,
                                 description = descCopy,
                                 imageUrl = imgCopy,
                                 coinCost = costInt,
-                                discountValue = costInt / 10.0
+                                discountValue = costInt / 10.0,
+                                isActive = true
                             )
-                            SupabaseClient.createVoucher(newVoucher)
+                            val synced = if (existing != null) SupabaseClient.updateVoucher(newVoucher) else SupabaseClient.createVoucher(newVoucher)
                             refresh(showLoader = false)
-                            val msg = "Voucher '${newVoucher.title}' published to user wallets!"
-                            statusMessage = msg
-                            SessionManager.showPopup("Voucher Published ✓", msg, PopupType.SUCCESS)
+                            if (synced) {
+                                val msg = if (existing != null) "Voucher '${newVoucher.title}' updated for all users!" else "Voucher '${newVoucher.title}' published to user wallets!"
+                                statusMessage = msg
+                                SessionManager.showPopup(if (existing != null) "Voucher Updated ✓" else "Voucher Published ✓", msg, PopupType.SUCCESS)
+                            } else {
+                                val msg = "Saved on this device only. Cloud sync failed, so users cannot see it yet. Check internet/Supabase tables and retry."
+                                statusMessage = msg
+                                SessionManager.showPopup("Sync Failed", msg, PopupType.ERROR)
+                            }
                         }
                     }
                 ) {
-                    Text("Publish Voucher", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(if (editingVoucher != null) "Save Changes" else "Publish Voucher", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateVoucherDialog = false }) {
+                TextButton(onClick = { showCreateVoucherDialog = false; editingVoucher = null }) {
                     Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+        )
+    }
+
+    voucherToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { voucherToDelete = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Delete voucher?", fontWeight = FontWeight.Bold) },
+            text = { Text("'${target.title}' will be removed from all user wallets.") },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        voucherToDelete = null
+                        scope.launch {
+                            SupabaseClient.deleteVoucher(target)
+                            refresh(showLoader = false)
+                            SessionManager.showPopup("Voucher Deleted", "'${target.title}' removed.", PopupType.SUCCESS)
+                        }
+                    }
+                ) { Text("Delete", color = Color.White, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { voucherToDelete = null }) { Text("Cancel") } }
         )
     }
 
