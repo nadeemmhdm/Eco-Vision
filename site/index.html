@@ -4,148 +4,75 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>EcoVision — Smart Waste Management &amp; Circular Economy</title>
-  <style>
-    :root {
-      --bg: #040814;
-      --surface: #0f172a;
-      --emerald: #10b981;
-      --emerald-dark: #059669;
-      --gold: #f59e0b;
-      --text: #f8fafc;
-      --muted: #94a3b8;
-      --border: rgba(255, 255, 255, 0.12);
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: radial-gradient(circle at top right, #064e3b 0%, var(--bg) 45%);
-      color: var(--text);
-      line-height: 1.6;
-    }
-    header {
-      max-width: 1120px;
-      margin: 0 auto;
-      padding: 20px 24px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 16px;
-    }
-    .brand { font-size: 1.4rem; font-weight: 800; color: var(--emerald); text-decoration: none; }
-    nav { display: flex; gap: 20px; flex-wrap: wrap; }
-    nav a { color: var(--muted); text-decoration: none; font-weight: 600; font-size: 0.95rem; }
-    nav a:hover { color: var(--emerald); }
-    .hero {
-      max-width: 1120px;
-      margin: 40px auto;
-      padding: 48px 24px;
-      text-align: center;
-    }
-    .pill {
-      display: inline-block;
-      padding: 6px 14px;
-      border-radius: 999px;
-      background: rgba(16, 185, 129, 0.15);
-      border: 1px solid rgba(16, 185, 129, 0.4);
-      color: var(--emerald);
-      font-size: 0.85rem;
-      font-weight: 700;
-      margin-bottom: 18px;
-    }
-    h1 { font-size: clamp(2.1rem, 5vw, 3.4rem); font-weight: 900; margin-bottom: 16px; }
-    .subtitle { max-width: 700px; margin: 0 auto 30px; color: var(--muted); font-size: 1.1rem; }
-    .cta-row { display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; }
-    .btn-primary {
-      background: linear-gradient(135deg, var(--emerald), var(--emerald-dark));
-      color: #fff;
-      padding: 14px 28px;
-      border-radius: 999px;
-      font-weight: 700;
-      text-decoration: none;
-      box-shadow: 0 10px 25px rgba(16, 185, 129, 0.35);
-    }
-    .btn-secondary {
-      background: var(--surface);
-      color: var(--text);
-      padding: 14px 26px;
-      border-radius: 999px;
-      font-weight: 600;
-      text-decoration: none;
-      border: 1px solid var(--border);
-    }
-    .grid {
-      max-width: 1120px;
-      margin: 20px auto 64px;
-      padding: 0 24px;
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-      gap: 18px;
-    }
-    .card {
-      background: rgba(15, 23, 42, 0.85);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 22px;
-    }
-    .card h3 { color: var(--emerald); margin-bottom: 8px; font-size: 1.1rem; }
-    .card p { color: var(--muted); font-size: 0.94rem; }
-    footer {
-      border-top: 1px solid var(--border);
-      padding: 28px 24px;
-      text-align: center;
-      color: var(--muted);
-      font-size: 0.9rem;
-    }
-    footer a { color: var(--emerald); text-decoration: none; margin: 0 10px; }
-  </style>
+  <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <header>
-    <a class="brand" href="index.html">EcoVision</a>
-    <nav>
-      <a href="index.html">Home</a>
-      <a href="faq.html">FAQ</a>
-      <a href="privacy.html">Privacy Policy</a>
-      <a href="terms.html">Terms &amp; Conditions</a>
-    </nav>
+  <header class="navbar">
+    <div class="nav-inner">
+      <a class="brand" href="index.html"><span class="brand-dot"></span>EcoVision</a>
+      <button class="menu-toggle" aria-label="Toggle Menu" onclick="document.getElementById('navLinks').classList.toggle('open')">☰</button>
+      <nav id="navLinks" class="nav-links">
+        <a class="active" href="index.html">Home</a>
+        <a href="#roles">How It Works</a>
+        <a href="#plans">Plans</a>
+        <a href="faq.html">FAQ</a>
+        <a href="privacy.html">Privacy</a>
+        <a href="terms.html">Terms</a>
+      </nav>
+    </div>
   </header>
 
-  <main>
-    <section class="hero">
-      <div class="pill">Live in Kerala, India • Expanding Worldwide • From Team Alif</div>
+  <main class="container">
+    <section class="hero reveal">
+      <div class="pill">Live in Kerala, India • Expanding Worldwide • From : Team Alif</div>
       <h1>Don't Just Classify Waste.<br />Price It and Move It.</h1>
       <p class="subtitle">
-        EcoVision connects households, verified doorstep pickup agents, and certified B2B recycling companies
-        into one verified circular economy loop powered by AI Vision, live GPS tracking, and LeafCoin rewards.
+        EcoVision connects households, KYC-verified doorstep pickup agents, and certified B2B recycling companies
+        into one transparent circular economy loop powered by AI Vision, real Google Maps GPS, and LeafCoin rewards.
       </p>
       <div class="cta-row">
         <a class="btn-primary" href="https://github.com/nadeemmhdm/Eco-Vision/releases/latest/download/app-debug.apk">
-          Download Latest Android APK (v1.0.21)
+          Download Latest APK (v1.0.21)
         </a>
         <a class="btn-secondary" href="https://github.com/nadeemmhdm/Eco-Vision/releases">
-          View All Releases
+          All Releases
         </a>
+      </div>
+
+      <div class="truck-stage">
+        <div class="truck-bounce">
+          <svg width="78" height="42" viewBox="0 0 198 93" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <rect x="6" y="4" width="120" height="72" rx="6" fill="#10b981" stroke="#34d399" stroke-width="4"/>
+            <path d="M130 22H172L190 54V76H130V22Z" fill="#f59e0b" stroke="#fbbf24" stroke-width="4"/>
+            <circle cx="42" cy="80" r="11" fill="#0f172a" stroke="#e2e8f0" stroke-width="4"/>
+            <circle cx="158" cy="80" r="11" fill="#0f172a" stroke="#e2e8f0" stroke-width="4"/>
+          </svg>
+        </div>
+        <div class="road-line"></div>
+        <p style="font-size: 0.78rem; color: #34d399; margin-top: 8px; font-weight: 700;">5:00 AM Scheduled Pickup Reminders • Live GPS</p>
       </div>
     </section>
 
-    <section class="grid">
-      <div class="card">
-        <h3>AI Waste Scanner &amp; DIY</h3>
-        <p>Scan scrap with AI Vision to check recyclability, estimated weight, live price per kg, and curated YouTube DIY upcycling ideas.</p>
+    <section id="roles" class="section reveal">
+      <h2 class="section-title">One Platform, Four Connected Roles</h2>
+      <p class="section-sub">Switch tabs to explore how EcoVision works for everyone in the loop.</p>
+      <div class="tabs">
+        <button class="tab-btn active" onclick="showRole('citizen', this)">Household</button>
+        <button class="tab-btn" onclick="showRole('agent', this)">Pickup Agent</button>
+        <button class="tab-btn" onclick="showRole('company', this)">Buyer Company</button>
+        <button class="tab-btn" onclick="showRole('admin', this)">Admin</button>
       </div>
-      <div class="card">
-        <h3>Scheduled Doorstep Pickups</h3>
-        <p>KYC-verified agents collect and weigh batches on certified physical scales with real-time Google Maps GPS tracking and 5:00 AM reminders.</p>
+      <div id="roleCards" class="grid"></div>
+    </section>
+
+    <section id="plans" class="section reveal">
+      <h2 class="section-title">Simple Monthly &amp; Yearly Plans</h2>
+      <p class="section-sub">Core waste selling, Virtual Bin, and doorstep pickups are always free.</p>
+      <div class="tabs">
+        <button class="tab-btn active" onclick="setBilling('monthly', this)">Monthly Billing</button>
+        <button class="tab-btn" onclick="setBilling('yearly', this)">Yearly Billing (Save)</button>
       </div>
-      <div class="card">
-        <h3>LeafCoin Wallet &amp; Store</h3>
-        <p>Earn LeafCoins for every verified pickup, redeem for UPI cash or partner vouchers, and shop or sell upcycled crafts with verified buyer reviews.</p>
-      </div>
-      <div class="card">
-        <h3>B2B Godown &amp; Subscriptions</h3>
-        <p>Companies purchase pooled verified lots with digital manifests and ESG carbon offset reports, backed by Razorpay-secured plans.</p>
-      </div>
+      <div id="planGrid" class="grid"></div>
     </section>
   </main>
 
@@ -158,5 +85,87 @@
       <a href="https://github.com/nadeemmhdm/Eco-Vision">GitHub Repository</a>
     </p>
   </footer>
+
+  <script>
+    const rolesData = {
+      citizen: [
+        { title: "AI Waste Scanner & DIY", desc: "Scan scrap with AI Vision to see recyclability, live rate/kg, and YouTube DIY upcycling videos." },
+        { title: "Virtual Bin & Pickups", desc: "Queue recyclables, schedule doorstep pickups after KYC, and track your agent on Google Maps." },
+        { title: "LeafCoins & Upcycled Store", desc: "Earn 10 Coins = ₹1, redeem via UPI or vouchers, and shop or review upcycled crafts." }
+      ],
+      agent: [
+        { title: "7-Day Schedule Calendar", desc: "Plan pickups with dates & time slots and trigger automatic 5:00 AM morning reminders." },
+        { title: "Step-by-Step Progress", desc: "Update Assigned → On the Way → At Doorstep, call customers, and weigh on certified scales." },
+        { title: "Live GPS Broadcast", desc: "Share real-time route coordinates and navigate directly to user locations via Google Maps." }
+      ],
+      company: [
+        { title: "Verified Godown Stock", desc: "Browse pooled multi-household recyclable lots with material filters and wholesale pricing." },
+        { title: "Digital Manifests & ESG", desc: "Download GST invoices, waybills, and cumulative CO₂ offset compliance reports." },
+        { title: "Buyer Pro & Enterprise", desc: "Scale across multiple branches and authorized employees with Razorpay-secured plans." }
+      ],
+      admin: [
+        { title: "KYC & Proof Zoom Desk", desc: "Inspect full-screen pinch-to-zoom KYC documents, download proofs, and approve/reject." },
+        { title: "Voucher & Payout Studio", desc: "Publish partner vouchers with camera/gallery images and settle UPI cashouts." },
+        { title: "Subscriptions & Shake Reports", desc: "Manage plans, commissions, promo grants, and shake-to-report bug submissions." }
+      ]
+    };
+
+    const plans = [
+      { name: "Eco Free", role: "Household", m: 0, y: 0, feats: ["Unlimited basic waste scanning", "Virtual Bin & Pickup requests", "Leaf Coins & basic store"] },
+      { name: "Eco Plus", role: "Household", m: 49, y: 490, feats: ["Advanced waste analytics", "Impact reports & history export", "Extra Leaf Coin multiplier"] },
+      { name: "Eco Family", role: "Household", m: 99, y: 990, feats: ["Multiple household profiles", "Combined family dashboard", "Monthly sustainability report"] },
+      { name: "Buyer Pro", role: "Company", m: 1499, y: 14990, feats: ["Full verified godown feed", "Bulk pooling & manifests", "ESG impact reports"] },
+      { name: "Enterprise Buyer", role: "Company", m: 4999, y: 49990, feats: ["Multiple branches & employees", "API integration & custom ESG", "Dedicated account support"] }
+    ];
+
+    let currentBilling = "monthly";
+
+    function showRole(key, btn) {
+      if (btn) {
+        btn.parentElement.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+      }
+      const root = document.getElementById("roleCards");
+      root.innerHTML = rolesData[key].map(item => `
+        <div class="card">
+          <h3>${item.title}</h3>
+          <p>${item.desc}</p>
+        </div>
+      `).join("");
+    }
+
+    function setBilling(mode, btn) {
+      currentBilling = mode;
+      if (btn) {
+        btn.parentElement.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+      }
+      renderPlans();
+    }
+
+    function renderPlans() {
+      const root = document.getElementById("planGrid");
+      root.innerHTML = plans.map(p => {
+        const val = currentBilling === "yearly" ? p.y : p.m;
+        const unit = val === 0 ? "" : currentBilling === "yearly" ? "/ yr" : "/ mo";
+        return `
+          <div class="card">
+            <span style="font-size:0.75rem;color:#34d399;font-weight:700;text-transform:uppercase;">${p.role}</span>
+            <h3 style="margin-top:4px;">${p.name}</h3>
+            <div class="price">₹${val} <small>${unit}</small></div>
+            <ul class="feat-list">${p.feats.map(f => `<li>${f}</li>`).join("")}</ul>
+          </div>
+        `;
+      }).join("");
+    }
+
+    showRole("citizen");
+    renderPlans();
+
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(e => { if (e.isIntersecting) e.target.classList.add("visible"); });
+    }, { threshold: 0.12 });
+    document.querySelectorAll(".reveal").forEach(el => observer.observe(el));
+  </script>
 </body>
 </html>
