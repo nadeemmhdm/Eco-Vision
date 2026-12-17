@@ -291,7 +291,7 @@ fun AgentDashboardScreen(
                             onClick = onNavigateToPickups
                         )
                     }
-                }
+            }
             }
         }
     }
@@ -326,6 +326,8 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
             java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
         )
     }
+    var calendarMonthOffset by remember { mutableIntStateOf(0) }
+    var pickupSectionTab by remember { mutableIntStateOf(0) } // 0=Active, 1=Nearby, 2=P2P Store
     var selectedPickupForWeighing by remember { mutableStateOf<PickupRequest?>(null) }
     var actualScaleWeight by remember { mutableStateOf("") }
     var pickupPendingConfirm by remember { mutableStateOf<PickupRequest?>(null) }
@@ -343,7 +345,7 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                 activePickups = SupabaseClient.getAgentActivePickups(profile!!.id).map { p ->
                     val s = scheduleMap[p.id]
                     if (s != null) p.copy(scheduledDate = s.first, scheduledTimeSlot = s.second) else p
-                }
+            }
             }
         }
     }
@@ -412,63 +414,119 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
             contentPadding = PaddingValues(top = 14.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Scheduled Pickups Calendar (7-Day Mini Calendar)
+            // Separate 3-Tab View Switcher (Active Pickups | Nearby Requests | P2P Store Orders)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        "Active (${activePickups.size})",
+                        "Nearby (${availablePickups.size})",
+                        "Store (${storeOrders.size})"
+                    ).forEachIndexed { idx, label ->
+                        FilterChip(
+                            selected = pickupSectionTab == idx,
+                            onClick = { pickupSectionTab = idx },
+                            label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // Full Monthly Scheduled Pickups Calendar (Current, Next & Future Months)
+            if (pickupSectionTab == 0) {
             item {
                 val dateFmt = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US) }
-                val dayFmt = remember { java.text.SimpleDateFormat("EEE\ndd", java.util.Locale.US) }
-                val next7Days = remember {
-                    (0..6).map { offset ->
-                        val cal = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, offset) }
-                        dateFmt.format(cal.time) to dayFmt.format(cal.time)
+                val monthFmt = remember { java.text.SimpleDateFormat("MMMM yyyy", java.util.Locale.US) }
+                val monthCal = remember(calendarMonthOffset) {
+                    java.util.Calendar.getInstance().apply {
+                        set(java.util.Calendar.DAY_OF_MONTH, 1)
+                        add(java.util.Calendar.MONTH, calendarMonthOffset)
+                    }
+                }
+                val daysInMonth = monthCal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
+                val firstDayOfWeek = monthCal.get(java.util.Calendar.DAY_OF_WEEK) - 1 // 0=Sun
+                val monthDates = remember(calendarMonthOffset) {
+                    (1..daysInMonth).map { day ->
+                        val c = (monthCal.clone() as java.util.Calendar).apply { set(java.util.Calendar.DAY_OF_MONTH, day) }
+                        day to dateFmt.format(c.time)
                     }
                 }
                 val scheduledForSelected = activePickups.filter { it.scheduledDate == selectedCalendarDate }
                 GlassCard {
-                    Text(
-                        text = "Pickup Schedule Calendar",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Select a date to view scheduled pickups (5:00 AM reminder sent to user).",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        next7Days.forEach { (ymd, label) ->
-                            val isSelected = ymd == selectedCalendarDate
-                            val countOnDay = activePickups.count { it.scheduledDate == ymd }
-                            Surface(
-                                color = if (isSelected) EcoEmerald600 else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { selectedCalendarDate = ymd }
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 6.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(
-                                        text = label,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                                    )
-                                    if (countOnDay > 0) {
-                                        Text(
-                                            text = "$countOnDay",
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = if (isSelected) Color.White else EcoEmerald500
-                                        )
+                        IconButton(onClick = { calendarMonthOffset -= 1 }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Default.ChevronLeft, contentDescription = "Prev Month", modifier = Modifier.size(18.dp))
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = monthFmt.format(monthCal.time),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Tap any date to view or schedule (5:00 AM alert)",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = { calendarMonthOffset += 1 }, modifier = Modifier.size(30.dp)) {
+                            Icon(Icons.Default.ChevronRight, contentDescription = "Next Month", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        listOf("S", "M", "T", "W", "T", "F", "S").forEach { wd ->
+                            Text(
+                                text = wd,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    val paddedCells: List<Pair<Int, String>?> = List(firstDayOfWeek) { null } + monthDates
+                    paddedCells.chunked(7).forEach { week ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            for (i in 0 until 7) {
+                                val cell = week.getOrNull(i)
+                                if (cell == null) {
+                                    Spacer(modifier = Modifier.weight(1f).height(32.dp))
+                                } else {
+                                    val (dayNum, ymd) = cell
+                                    val isSelected = ymd == selectedCalendarDate
+                                    val countOnDay = activePickups.count { it.scheduledDate == ymd }
+                                    Surface(
+                                        color = when {
+                                            isSelected -> EcoEmerald600
+                                            countOnDay > 0 -> EcoEmerald600.copy(alpha = 0.2f)
+                                            else -> Color.Transparent
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(32.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { selectedCalendarDate = ymd }
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "$dayNum",
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isSelected || countOnDay > 0) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -493,7 +551,9 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                     }
                 }
             }
+            }
 
+            if (pickupSectionTab == 2) {
             // 1A. Upcycled P2P Store Orders
             item {
                 Row(
@@ -615,6 +675,9 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                 }
             }
 
+            }
+
+            if (pickupSectionTab == 0) {
             // 1B. Active Doorstep Waste Pickups
             item {
                 Spacer(modifier = Modifier.height(4.dp))
@@ -828,6 +891,9 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                 }
             }
 
+            }
+
+            if (pickupSectionTab == 1) {
             // 1C. Nearby Household Requests (Swipe to Accept)
             item {
                 Spacer(modifier = Modifier.height(4.dp))
@@ -901,7 +967,7 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                             }
                         )
                     }
-                }
+            }
             }
         }
     }
@@ -1153,12 +1219,14 @@ fun AgentHistoryScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     var godownItems by remember { mutableStateOf<List<GodownInventoryItem>>(emptyList()) }
+    var completedPickups by remember { mutableStateOf<List<PickupRequest>>(emptyList()) }
     var popupNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     fun refresh() {
         scope.launch {
             if (profile != null) {
                 godownItems = SupabaseClient.getGodownStockForAgent(profile!!.id)
+                completedPickups = SupabaseClient.getAgentCompletedPickups(profile!!.id)
             }
         }
     }
@@ -1192,6 +1260,47 @@ fun AgentHistoryScreen(onBack: () -> Unit) {
             contentPadding = PaddingValues(top = 14.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (completedPickups.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Completed Doorstep Pickups (${completedPickups.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                items(completedPickups, key = { "hist_${it.id}" }) { cp ->
+                    GlassCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(cp.user?.fullName ?: "Household Pickup", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Text(cp.pickupAddress, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = "Verified: ${cp.actualVerifiedWeight ?: cp.totalEstimatedWeight} kg • Paid ₹${(cp.finalCashAmount ?: cp.totalEstimatedAmount).toInt()}",
+                                    fontSize = 12.sp,
+                                    color = EcoEmerald500,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            StatusBadge(text = "COMPLETED ✓", color = EcoEmerald500)
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text(
+                    text = "Godown Batches (${godownItems.size})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+
             if (godownItems.isEmpty()) {
                 item {
                     EmptyStateCard(
@@ -1235,7 +1344,7 @@ fun AgentHistoryScreen(onBack: () -> Unit) {
                             }
                         }
                     }
-                }
+            }
             }
         }
     }

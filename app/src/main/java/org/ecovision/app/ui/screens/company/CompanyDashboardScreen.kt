@@ -398,9 +398,9 @@ fun CompanyDashboardScreen(
         }
     }
 
-    // Purchase Order Confirmation Modal Dialog
+    // Purchase Order Confirmation Modal Dialog (Partial or Full Quantity Selection)
     if (lotToPurchase != null) {
-        val (catId, kg) = lotToPurchase!!
+        val (catId, maxKg) = lotToPurchase!!
         val catName = catId.replace("_", " ").uppercase()
         val rate = when (catId) {
             "pet_plastic" -> 16.5
@@ -410,8 +410,12 @@ fun CompanyDashboardScreen(
             "e_waste" -> 75.0
             else -> 10.0
         }
-        val total = kg * rate
-        val carbonOffset = Math.round(kg * 1.85 * 10.0) / 10.0
+        var qtyInput by remember(catId, maxKg) {
+            mutableStateOf(String.format(java.util.Locale.US, "%.1f", maxKg))
+        }
+        val selectedKg = (qtyInput.toDoubleOrNull() ?: 0.0).coerceIn(0.0, maxKg)
+        val total = selectedKg * rate
+        val carbonOffset = Math.round(selectedKg * 1.85 * 10.0) / 10.0
 
         AlertDialog(
             onDismissRequest = { if (!isPurchasing) lotToPurchase = null },
@@ -422,19 +426,51 @@ fun CompanyDashboardScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     BoxIcon(icon = Icons.Default.LocalShipping, boxColor = EcoEmerald600.copy(alpha = 0.16f), iconColor = EcoEmerald600)
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text("Confirm Bulk Purchase Order", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text("Order Quantity ($catName)", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 }
             },
             text = {
-                Column {
-                    Text(text = "Material: $catName", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(text = "Volume: ${String.format(java.util.Locale.US, "%.1f", kg)} kg @ ₹$rate/kg", color = TechBlue, fontSize = 12.sp)
-                    Text(text = "Procurement Amount: ₹${String.format(java.util.Locale.US, "%.2f", total)}", color = LeafCoinGold, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    Text(text = "ESG Carbon Offset: 🌱 $carbonOffset kg CO2", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
-                    Spacer(modifier = Modifier.height(10.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Upon confirmation, a digital dispatch manifest will be generated for godown collection.",
+                        text = "Available in Godown: ${String.format(java.util.Locale.US, "%.1f", maxKg)} kg @ ₹$rate/kg",
+                        color = TechBlue,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    OutlinedTextField(
+                        value = qtyInput,
+                        onValueChange = { raw ->
+                            val clean = raw.filter { ch -> ch.isDigit() || ch == '.' }
+                            qtyInput = clean
+                        },
+                        label = { Text("Enter Quantity Needed (kg)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0.25 to "25%", 0.5 to "50%", 1.0 to "100%").forEach { (frac, label) ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    qtyInput = String.format(java.util.Locale.US, "%.1f", maxKg * frac)
+                                },
+                                label = { Text(label, fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Order Total: ₹${String.format(java.util.Locale.US, "%.2f", total)}",
+                        color = LeafCoinGold,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Text(
+                        text = "ESG Carbon Offset: 🌱 $carbonOffset kg CO2",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontSize = 12.sp
+                    )
+                    Text(
+                        text = "Order goes to Admin for acceptance; godown stock decreases upon Admin approval.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )
@@ -445,21 +481,21 @@ fun CompanyDashboardScreen(
                     onClick = {
                         scope.launch {
                             isPurchasing = true
-                            val order = SupabaseClient.createBulkPurchaseOrder(
+                            val order = SupabaseClient.placePartialBulkOrder(
                                 companyId = profile?.id ?: "company_guest",
                                 categoryId = catId,
-                                weightKg = kg,
-                                totalAmount = total
+                                requestedKg = selectedKg,
+                                ratePerKg = rate
                             )
                             isPurchasing = false
                             lotToPurchase = null
                             if (order != null) {
                                 latestConfirmedOrder = order
-                                val msg = "Manifest #${order.manifestNumber} generated (${String.format(java.util.Locale.US, "%.1f", kg)} kg)."
+                                val msg = "Order #${order.manifestNumber} (${String.format(java.util.Locale.US, "%.1f", selectedKg)} kg) sent to Admin for approval."
                                 statusMessage = msg
                                 SessionManager.notifyEvent(
                                     context = context,
-                                    title = "Bulk Order Confirmed!",
+                                    title = "Bulk Order Placed!",
                                     message = msg,
                                     type = PopupType.SUCCESS,
                                     pushNotification = true
@@ -469,9 +505,9 @@ fun CompanyDashboardScreen(
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
-                    enabled = !isPurchasing
+                    enabled = !isPurchasing && selectedKg > 0.0 && selectedKg <= maxKg
                 ) {
-                    Text(if (isPurchasing) "Generating Manifest..." else "Confirm Purchase", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(if (isPurchasing) "Placing Order..." else "Place Order", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

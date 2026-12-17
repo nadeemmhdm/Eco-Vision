@@ -977,7 +977,28 @@ object SupabaseClient {
         )
         savePickupRequestsCache(mergedAll)
         return mergedAll
-            .filter { it.agentId == agentId && it.status in listOf("agent_assigned", "in_transit", "at_doorstep", "spot_weighed") }
+            .filter { it.agentId == agentId && it.status in listOf("agent_assigned", "on_the_way", "in_transit", "at_doorstep", "spot_weighed") }
+            .map { hydratePickupRequest(it) }
+    }
+
+    suspend fun getAgentCompletedPickups(agentId: String): List<PickupRequest> {
+        val remote = try {
+            httpClient.get("$REST_URL/pickup_requests") {
+                supabaseHeaders()
+                parameter("agent_id", "eq.$agentId")
+                parameter("status", "eq.completed")
+                parameter("order", "created_at.desc")
+            }.body<List<PickupRequest>>()
+        } catch (_: Exception) {
+            emptyList()
+        }
+        val cached = loadPickupRequestsCache()
+        val mergedAll = mergePickupsById(
+            (inMemoryPickupRequests + cached + remote).map { normalizePickupRequest(it) }
+        )
+        savePickupRequestsCache(mergedAll)
+        return mergedAll
+            .filter { it.agentId == agentId && it.status == "completed" }
             .map { hydratePickupRequest(it) }
     }
 
@@ -3535,6 +3556,137 @@ object SupabaseClient {
         } catch (_: Exception) {
             false
         }
+    }
+
+    suspend fun updateUserRole(userId: String, newRole: String): Boolean {
+        val existing = findProfileById(userId, forceRefresh = true)
+        if (existing != null) {
+            upsertLocalProfile(existing.copy(role = newRole))
+        }
+        return try {
+            val resp = httpClient.patch("$REST_URL/profiles") {
+                supabaseHeaders()
+                parameter("id", "eq.$userId")
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject { put("role", newRole) })
+            }
+            resp.ensureOk("updateUserRole")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun placePartialBulkOrder(
+        companyId: String,
+        categoryId: String,
+        requestedKg: Double,
+        ratePerKg: Double
+    ): BulkOrder? {
+        val nowStr = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
+        val order = BulkOrder(
+            id = UUID.randomUUID().toString(),
+            companyId = companyId,
+            categoryId = categoryId,
+            totalWeightKg = requestedKg,
+            totalAmount = requestedKg * ratePerKg,
+            status = "pending_admin",
+            manifestNumber = "EV-MANIFEST-${(1000..9999).random()}",
+            esgCarbonOffsetKg = Math.round(requestedKg * 1.85 * 10.0) / 10.0,
+            createdAt = nowStr
+        )
+        val cached = getAllBulkOrders().toMutableList()
+        cached.add(0, order)
+        try { cachePrefs.edit().putString("cached_bulk_orders", cacheJson.encodeToString(cached)).apply() } catch (_: Exception) {}
+        upsertBridgeRow(
+            id = order.id,
+            reasonTag = "__sys_bulk_order__",
+            detailsJson = cacheJson.encodeToString(order),
+            status = "pending",
+            userId = companyId
+        )
+        try {
+            httpClient.post("$REST_URL/bulk_orders") {
+                supabaseHeaders()
+                contentType(ContentType.Application.Json)
+                setBody(order)
+            }
+        } catch (_: Exception) {}
+        return order
+    }
+
+    suspend fun getAllBulkOrders(): List<BulkOrder> {
+        val bridge = fetchBridgeRows("__sys_bulk_order__").mapNotNull { row ->
+            try { cacheJson.decodeFromString<BulkOrder>(row.details) } catch (_: Exception) { null }
+        }
+        val native = try {
+            val resp = httpClient.get("$REST_URL/bulk_orders") {
+                supabaseHeaders()
+                parameter("order", "created_at.desc")
+            }
+            if (resp.ensureOk("getAllBulkOrders")) resp.body<List<BulkOrder>>() else emptyList()
+        } catch (_: Exception) { emptyList() }
+        val cached = try {
+            cachePrefs.getString("cached_bulk_orders", null)?.let {
+                cacheJson.decodeFromString<List<BulkOrder>>(it)
+            } ?: emptyList()
+        } catch (_: Exception) { emptyList() }
+        val merged = (bridge + native + cached).distinctBy { it.id }.sortedByDescending { it.createdAt ?: "" }
+        if (merged.isNotEmpty()) {
+            try { cachePrefs.edit().putString("cached_bulk_orders", cacheJson.encodeToString(merged)).apply() } catch (_: Exception) {}
+        }
+        return merged
+    }
+
+    suspend fun adminAcceptBulkOrder(order: BulkOrder): Boolean {
+        val updatedOrder = order.copy(status = "accepted")
+        val cached = getAllBulkOrders().toMutableList()
+        cached.removeAll { it.id == order.id }
+        cached.add(0, updatedOrder)
+        try { cachePrefs.edit().putString("cached_bulk_orders", cacheJson.encodeToString(cached)).apply() } catch (_: Exception) {}
+        upsertBridgeRow(
+            id = updatedOrder.id,
+            reasonTag = "__sys_bulk_order__",
+            detailsJson = cacheJson.encodeToString(updatedOrder),
+            status = "resolved",
+            userId = order.companyId
+        )
+        try {
+            httpClient.patch("$REST_URL/bulk_orders") {
+                supabaseHeaders()
+                parameter("id", "eq.${order.id}")
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject { put("status", "accepted") })
+            }
+        } catch (_: Exception) {}
+
+        // Decrease godown inventory for matching category
+        var remainingToDeduct = order.totalWeightKg
+        try {
+            val resp = httpClient.get("$REST_URL/godown_inventory") {
+                supabaseHeaders()
+                parameter("category_id", "eq.${order.categoryId}")
+                parameter("status", "eq.in_stock")
+            }
+            val stockRows = if (resp.ensureOk("adminAcceptBulkOrder.godown")) resp.body<List<GodownInventoryItem>>() else emptyList()
+            for (row in stockRows) {
+                if (remainingToDeduct <= 0.0) break
+                val newWeight = (row.verifiedWeightKg - remainingToDeduct).coerceAtLeast(0.0)
+                remainingToDeduct = (remainingToDeduct - row.verifiedWeightKg).coerceAtLeast(0.0)
+                val newStatus = if (newWeight <= 0.01) "sold" else "in_stock"
+                httpClient.patch("$REST_URL/godown_inventory") {
+                    supabaseHeaders()
+                    parameter("id", "eq.${row.id}")
+                    contentType(ContentType.Application.Json)
+                    setBody(buildJsonObject {
+                        put("verified_weight_kg", newWeight)
+                        put("status", newStatus)
+                    })
+                }
+            }
+        } catch (_: Exception) {}
+        return true
     }
 
     // --- Live Agent GPS Tracking ---

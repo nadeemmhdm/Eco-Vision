@@ -65,6 +65,7 @@ fun AdminDashboardScreen(
     var vouchers by remember { mutableStateOf<List<EcoVoucher>>(emptyList()) }
     var cashRedemptions by remember { mutableStateOf<List<CashRedemption>>(emptyList()) }
     var voucherRedemptions by remember { mutableStateOf<List<VoucherRedemption>>(emptyList()) }
+    var pendingBulkOrders by remember { mutableStateOf<List<BulkOrder>>(emptyList()) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
 
@@ -85,10 +86,12 @@ fun AdminDashboardScreen(
                 val vDef = async { SupabaseClient.getVouchers() }
                 val cDef = async { SupabaseClient.getCashRedemptions() }
                 val vrDef = async { SupabaseClient.getVoucherRedemptions() }
+                val boDef = async { SupabaseClient.getAllBulkOrders() }
                 profiles = pDef.await()
                 vouchers = vDef.await()
                 cashRedemptions = cDef.await()
                 voucherRedemptions = vrDef.await()
+                pendingBulkOrders = boDef.await().filter { it.status == "pending_admin" }
             }
             isRefreshing = false
         }
@@ -336,6 +339,52 @@ fun AdminDashboardScreen(
                             .clip(RoundedCornerShape(2.dp)),
                         color = EcoEmerald500
                     )
+                }
+            }
+
+            if (pendingBulkOrders.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Pending Company Godown Orders (${pendingBulkOrders.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                items(pendingBulkOrders, key = { "bo_${it.id}" }) { ord ->
+                    GlassCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${ord.categoryId.replace("_", " ").uppercase()} • ${String.format(java.util.Locale.US, "%.1f", ord.totalWeightKg)} kg",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = "Manifest #${ord.manifestNumber} • ₹${ord.totalAmount.toInt()}",
+                                    fontSize = 11.sp,
+                                    color = LeafCoinGold
+                                )
+                            }
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        SupabaseClient.adminAcceptBulkOrder(ord)
+                                        SessionManager.showPopup("Order Accepted ✓", "Godown stock decreased by ${ord.totalWeightKg} kg.", PopupType.SUCCESS)
+                                        refresh(showLoader = false)
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text("Accept ✓", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -753,11 +802,17 @@ fun AdminUsersScreen(onBack: () -> Unit) {
     var userForPasswordChange by remember { mutableStateOf<Profile?>(null) }
     var changePassInput by remember { mutableStateOf("") }
     var changePassVisible by remember { mutableStateOf(false) }
+    var userForRoleManage by remember { mutableStateOf<Profile?>(null) }
+    var userForSubManage by remember { mutableStateOf<Profile?>(null) }
+    var allSubs by remember { mutableStateOf<List<ActiveSubscription>>(emptyList()) }
+    var allPlans by remember { mutableStateOf<List<SubscriptionPlan>>(emptyList()) }
 
     fun refresh(showLoader: Boolean = true) {
         scope.launch {
             if (showLoader) isRefreshing = true
             profiles = SupabaseClient.getAllProfiles()
+            allSubs = SupabaseClient.getAllSubscriptions()
+            allPlans = SupabaseClient.getSubscriptionPlans()
             isRefreshing = false
         }
     }
@@ -1051,10 +1106,131 @@ fun AdminUsersScreen(onBack: () -> Unit) {
                                 }
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        val userSub = allSubs.firstOrNull { it.subscriberId == p.id }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { userForRoleManage = p },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Text("Role: ${p.role.uppercase()}", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { userForSubManage = p },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "Plan: ${userSub?.planName ?: "Free"}",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (userSub != null && userSub.status == "active") EcoEmerald500 else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
+    }
+
+    if (userForRoleManage != null) {
+        val target = userForRoleManage!!
+        var pickedRole by remember(target.id) { mutableStateOf(target.role) }
+        AlertDialog(
+            onDismissRequest = { userForRoleManage = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Manage Role: ${target.fullName}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("user", "agent", "company", "admin").forEach { r ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable { pickedRole = r }
+                        ) {
+                            RadioButton(selected = pickedRole == r, onClick = { pickedRole = r })
+                            Text(r.uppercase(), fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                    onClick = {
+                        userForRoleManage = null
+                        scope.launch {
+                            SupabaseClient.updateUserRole(target.id, pickedRole)
+                            SessionManager.showPopup("Role Updated ✓", "${target.fullName} is now ${pickedRole.uppercase()}.", PopupType.SUCCESS)
+                            refresh(showLoader = false)
+                        }
+                    }
+                ) { Text("Save Role", color = Color.White, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { userForRoleManage = null }) { Text("Cancel") } }
+        )
+    }
+
+    if (userForSubManage != null) {
+        val target = userForSubManage!!
+        val currentSub = allSubs.firstOrNull { it.subscriberId == target.id }
+        val rolePlans = allPlans.filter { it.targetRole == (if (target.role == "company") "company" else "user") }
+        var pickedPlanId by remember(target.id) { mutableStateOf(currentSub?.planId ?: rolePlans.firstOrNull()?.id ?: "eco_free") }
+        AlertDialog(
+            onDismissRequest = { userForSubManage = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Subscription: ${target.fullName}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Current: ${currentSub?.planName ?: "Free"} (${currentSub?.status ?: "active"})", fontSize = 12.sp, color = EcoEmerald500)
+                    rolePlans.forEach { pl ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().clickable { pickedPlanId = pl.id }
+                        ) {
+                            RadioButton(selected = pickedPlanId == pl.id, onClick = { pickedPlanId = pl.id })
+                            Text("${pl.name} (₹${pl.monthlyPriceInr.toInt()}/mo)", fontSize = 13.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                    onClick = {
+                        val pl = rolePlans.find { it.id == pickedPlanId }
+                        val roleKey = if (target.role == "company") "company" else "user"
+                        userForSubManage = null
+                        scope.launch {
+                            SupabaseClient.activateSubscription(
+                                ActiveSubscription(
+                                    id = UUID.randomUUID().toString(),
+                                    subscriberId = target.id,
+                                    subscriberRole = roleKey,
+                                    planId = pickedPlanId,
+                                    planName = pl?.name ?: pickedPlanId,
+                                    billingCycle = "promotional",
+                                    status = "active",
+                                    isPromotional = true
+                                )
+                            )
+                            SessionManager.showPopup("Subscription Updated ✓", "${target.fullName} set to ${pl?.name ?: pickedPlanId}.", PopupType.SUCCESS)
+                            refresh(showLoader = false)
+                        }
+                    }
+                ) { Text("Assign Plan", color = Color.White, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { userForSubManage = null }) { Text("Cancel") } }
+        )
     }
 
     if (userToDeleteConfirm != null) {

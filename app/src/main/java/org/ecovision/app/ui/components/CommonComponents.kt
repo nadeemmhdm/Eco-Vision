@@ -2656,6 +2656,7 @@ fun AnimatedNoInternetBanner(modifier: Modifier = Modifier) {
     var isOnline by remember {
         mutableStateOf(org.ecovision.app.data.DeviceLocationHelper.isNetworkAvailable(context))
     }
+    var isDismissed by remember { mutableStateOf(false) }
 
     DisposableEffect(context) {
         val cm = context.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
@@ -2690,7 +2691,7 @@ fun AnimatedNoInternetBanner(modifier: Modifier = Modifier) {
     }
 
     AnimatedVisibility(
-        visible = !isOnline,
+        visible = !isOnline && !isDismissed,
         enter = androidx.compose.animation.expandVertically(tween(300)) + androidx.compose.animation.fadeIn(tween(250)),
         exit = androidx.compose.animation.shrinkVertically(tween(260)) + androidx.compose.animation.fadeOut(tween(200)),
         modifier = modifier
@@ -2747,6 +2748,17 @@ fun AnimatedNoInternetBanner(modifier: Modifier = Modifier) {
                         text = "Offline mode active • Viewing cached data only (DB actions disabled)",
                         color = Color.White.copy(alpha = 0.9f),
                         fontSize = 10.sp
+                    )
+                }
+                IconButton(
+                    onClick = { isDismissed = true },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Hide Offline Banner",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }

@@ -156,10 +156,10 @@ fun UserHomeScreen(
                 val sched = scheduleMap[p.id]
                 if (sched != null) p.copy(scheduledDate = sched.first, scheduledTimeSlot = sched.second) else p
             }
-            activePickups = mergedPickups
-            mergedPickups.forEach { p ->
+            activePickups = mergedPickups.filter { it.status !in listOf("completed", "cancelled") }
+            activePickups.forEach { p ->
                 val d = p.scheduledDate
-                if (!d.isNullOrBlank() && p.status != "completed") {
+                if (!d.isNullOrBlank()) {
                     PickupReminderReceiver.scheduleMorning5AmReminder(
                         context = context,
                         requestId = p.id,
@@ -174,7 +174,7 @@ fun UserHomeScreen(
             virtualBinValue = bin.sumOf { it.estimatedPrice }
             latestAnnouncement = alertsDeferred.await().firstOrNull()
             isAgentOnDuty = dutyDeferred.await()
-            SessionManager.syncNotifications(context, triggerAlerts = false)
+            SessionManager.syncNotifications(context, triggerAlerts = true)
         }
         isLoading = false
     }
@@ -807,101 +807,118 @@ fun UserHomeScreen(
                         }
                     }
                 } else {
-                    for (pickup in activePickups) {
-                        val hasAssignedAgent = !pickup.agentId.isNullOrBlank() || pickup.agent != null
-                        val currentStep = when (pickup.status) {
-                            "requested" -> 1
-                            "agent_assigned" -> 2
-                            "at_doorstep" -> 3
-                            "spot_weighed", "completed" -> 4
-                            else -> if (hasAssignedAgent) 2 else 1
-                        }
-                        val realAgentName = pickup.agent?.fullName
-                            ?: if (hasAssignedAgent) "Assigned Agent" else "Awaiting ${pickup.district ?: profile?.district ?: "District"} Agent"
-                        val realAgentRole = if (hasAssignedAgent) {
-                            "Verified Agent • ${pickup.district ?: pickup.agent?.district ?: profile?.district ?: "Local"}"
-                        } else {
-                            "Same-District Dispatch Queue"
-                        }
-                        val realAgentPhone = pickup.agent?.mobile ?: ""
-                        val realVehiclePlate = pickup.agentDetails?.vehicleNumber
-                            ?: if (hasAssignedAgent) "Registered Van" else "Assigning..."
-                        val realRating = if (hasAssignedAgent) {
-                            val avg = pickup.agentDetails?.averageRating ?: 5.0
-                            val cnt = (pickup.agentDetails?.totalRatings ?: 0).coerceAtLeast(1)
-                            "${String.format(java.util.Locale.US, "%.1f", avg)} ($cnt ratings)"
-                        } else {
-                            "Waiting for acceptance"
-                        }
-
-                        var agentLiveCoords by remember(pickup.agentId) { mutableStateOf<Pair<Double, Double>?>(null) }
-                        LaunchedEffect(pickup.agentId, realtimeTick) {
-                            val aid = pickup.agentId
-                            if (!aid.isNullOrBlank()) {
-                                agentLiveCoords = SupabaseClient.getAgentLiveLocation(aid)
-                            }
-                        }
-                        val slotText = if (!pickup.scheduledDate.isNullOrBlank()) {
-                            "${pickup.scheduledDate} (${pickup.scheduledTimeSlot ?: "09:00 AM"}) • Est. ₹${pickup.totalEstimatedAmount.toInt()}"
-                        } else if (hasAssignedAgent) {
-                            "Agent Assigned • Est. ₹${pickup.totalEstimatedAmount.toInt()}"
-                        } else {
-                            "Requested • Est. ₹${pickup.totalEstimatedAmount.toInt()}"
-                        }
-                        Image3PickupLiveCard(
-                            scheduledSlot = slotText,
-                            isOnTime = hasAssignedAgent,
-                            step = currentStep,
-                            etaMinutes = when {
-                                !hasAssignedAgent -> 20
-                                pickup.status == "at_doorstep" -> 0
-                                else -> 12
-                            },
-                            agentName = realAgentName,
-                            agentRole = realAgentRole,
-                            agentRating = realRating,
-                            vehiclePlate = realVehiclePlate,
-                            vehicleType = if (hasAssignedAgent) "Eco Green Van" else "${pickup.district ?: profile?.district ?: "Local"} Zone",
-                            addressText = pickup.pickupAddress,
-                            agentLat = agentLiveCoords?.first,
-                            agentLng = agentLiveCoords?.second,
-                            onCallClick = {
-                                if (!hasAssignedAgent || realAgentPhone.isBlank()) {
-                                    SessionManager.showPopup(
-                                        "Awaiting Agent Acceptance",
-                                        "Your pickup request is visible to verified agents in ${pickup.district ?: profile?.district ?: "your district"}. Agent phone number will appear as soon as an agent accepts.",
-                                        PopupType.INFO
-                                    )
-                                } else {
-                                    try {
-                                        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$realAgentPhone"))
-                                        context.startActivity(intent)
-                                    } catch (e: Exception) {
-                                        statusMessage = "Dialer initiated for $realAgentName ($realAgentPhone)"
-                                    }
-                                }
-                            },
-                            onVerifyClick = {
-                                if (!hasAssignedAgent) {
-                                    SessionManager.showPopup(
-                                        "Waiting for District Agent",
-                                        "Once a ${pickup.district ?: profile?.district ?: "same-district"} agent accepts your request, their real name, phone, and vehicle plate will show here.",
-                                        PopupType.INFO
-                                    )
-                                } else if (pickup.status == "completed") {
-                                    onNavigateToRate(pickup.id)
-                                } else {
-                                    pickupToVerify = pickup
-                                }
-                            },
-                            verifyButtonText = when {
-                                !hasAssignedAgent -> "Awaiting Agent"
-                                pickup.status == "completed" -> "Rate Agent"
-                                else -> "Verify Vehicle"
-                            }
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
+                    // Group multiple active requests into ONE unified tracking map & summary card
+                    val pickup = activePickups.firstOrNull { !it.agentId.isNullOrBlank() } ?: activePickups.first()
+                    val totalCombinedWeight = activePickups.sumOf { it.totalEstimatedWeight }
+                    val totalCombinedAmount = activePickups.sumOf { it.totalEstimatedAmount }
+                    val hasAssignedAgent = !pickup.agentId.isNullOrBlank() || pickup.agent != null
+                    val currentStep = when (pickup.status) {
+                        "requested" -> 1
+                        "agent_assigned" -> 2
+                        "on_the_way" -> 3
+                        "at_doorstep", "spot_weighed" -> 4
+                        else -> if (hasAssignedAgent) 2 else 1
                     }
+                    val realAgentName = pickup.agent?.fullName
+                        ?: if (hasAssignedAgent) "Assigned Agent" else "Awaiting ${pickup.district ?: profile?.district ?: "District"} Agent"
+                    val realAgentRole = if (hasAssignedAgent) {
+                        "Verified Agent • ${pickup.district ?: pickup.agent?.district ?: profile?.district ?: "Local"}"
+                    } else {
+                        "Same-District Dispatch Queue"
+                    }
+                    val realAgentPhone = pickup.agent?.mobile ?: ""
+                    val realVehiclePlate = pickup.agentDetails?.vehicleNumber
+                        ?: if (hasAssignedAgent) "Registered Van" else "Assigning..."
+                    val realRating = if (hasAssignedAgent) {
+                        val avg = pickup.agentDetails?.averageRating ?: 5.0
+                        val cnt = (pickup.agentDetails?.totalRatings ?: 0).coerceAtLeast(1)
+                        "${String.format(java.util.Locale.US, "%.1f", avg)} ($cnt ratings)"
+                    } else {
+                        "Waiting for acceptance"
+                    }
+
+                    var agentLiveCoords by remember(pickup.agentId) { mutableStateOf<Pair<Double, Double>?>(null) }
+                    LaunchedEffect(pickup.agentId, realtimeTick) {
+                        val aid = pickup.agentId
+                        if (!aid.isNullOrBlank()) {
+                            agentLiveCoords = SupabaseClient.getAgentLiveLocation(aid)
+                        }
+                    }
+                    val multiPrefix = if (activePickups.size > 1) "${activePickups.size} Requests (${String.format(java.util.Locale.US, "%.1f", totalCombinedWeight)} kg) • " else ""
+                    val slotText = if (!pickup.scheduledDate.isNullOrBlank()) {
+                        "${multiPrefix}${pickup.scheduledDate} (${pickup.scheduledTimeSlot ?: "09:00 AM"}) • Est. ₹${totalCombinedAmount.toInt()}"
+                    } else if (hasAssignedAgent) {
+                        "${multiPrefix}Agent Assigned • Est. ₹${totalCombinedAmount.toInt()}"
+                    } else {
+                        "${multiPrefix}Requested • Est. ₹${totalCombinedAmount.toInt()}"
+                    }
+
+                    if (activePickups.size > 1) {
+                        GlassCard {
+                            Text(
+                                text = "Combined Pickup Summary (${activePickups.size} Requests)",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = EcoEmerald500
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            activePickups.forEachIndexed { idx, p ->
+                                Text(
+                                    text = "${idx + 1}. ${p.totalEstimatedWeight} kg (Est. ₹${p.totalEstimatedAmount.toInt()}) • ${p.status.replace("_", " ").uppercase()}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+
+                    Image3PickupLiveCard(
+                        scheduledSlot = slotText,
+                        isOnTime = hasAssignedAgent,
+                        step = currentStep,
+                        etaMinutes = when {
+                            !hasAssignedAgent -> 20
+                            pickup.status == "at_doorstep" -> 0
+                            else -> 12
+                        },
+                        agentName = realAgentName,
+                        agentRole = realAgentRole,
+                        agentRating = realRating,
+                        vehiclePlate = realVehiclePlate,
+                        vehicleType = if (hasAssignedAgent) "Eco Green Van" else "${pickup.district ?: profile?.district ?: "Local"} Zone",
+                        addressText = pickup.pickupAddress,
+                        agentLat = agentLiveCoords?.first,
+                        agentLng = agentLiveCoords?.second,
+                        onCallClick = {
+                            if (!hasAssignedAgent || realAgentPhone.isBlank()) {
+                                SessionManager.showPopup(
+                                    "Awaiting Agent Acceptance",
+                                    "Your pickup request is visible to verified agents in ${pickup.district ?: profile?.district ?: "your district"}. Agent phone number will appear as soon as an agent accepts.",
+                                    PopupType.INFO
+                                )
+                            } else {
+                                try {
+                                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$realAgentPhone"))
+                                    context.startActivity(intent)
+                                } catch (e: Exception) {
+                                    statusMessage = "Dialer initiated for $realAgentName ($realAgentPhone)"
+                                }
+                            }
+                        },
+                        onVerifyClick = {
+                            if (!hasAssignedAgent) {
+                                SessionManager.showPopup(
+                                    "Waiting for District Agent",
+                                    "Once a ${pickup.district ?: profile?.district ?: "same-district"} agent accepts your request, their real name, phone, and vehicle plate will show here.",
+                                    PopupType.INFO
+                                )
+                            } else {
+                                pickupToVerify = pickup
+                            }
+                        },
+                        verifyButtonText = if (!hasAssignedAgent) "Awaiting Agent" else "Verify Vehicle"
+                    )
                 }
             }
         }

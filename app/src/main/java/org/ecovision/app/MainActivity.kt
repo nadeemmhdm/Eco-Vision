@@ -9,6 +9,9 @@ import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -116,6 +119,21 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
                     val now = System.currentTimeMillis()
                     if (gForce > 2.45 && (now - lastShakeMs) > 2500L && !showShakeReportDialog) {
                         lastShakeMs = now
+                        try {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                                vm?.defaultVibrator?.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE))
+                            } else {
+                                @Suppress("DEPRECATION")
+                                val vib = context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    vib?.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE))
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    vib?.vibrate(180)
+                                }
+                            }
+                        } catch (_: Exception) {}
                         showShakeReportDialog = true
                     }
                 }
@@ -725,70 +743,91 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
         }
 
         if (showShakeReportDialog && profile != null) {
-            AlertDialog(
+            @OptIn(ExperimentalMaterial3Api::class)
+            val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+            @OptIn(ExperimentalMaterial3Api::class)
+            ModalBottomSheet(
                 onDismissRequest = { showShakeReportDialog = false },
+                sheetState = sheetState,
                 containerColor = MaterialTheme.colorScheme.surface,
-                title = { Text("Report App Issue", fontWeight = FontWeight.Bold) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Shake detected! Describe the issue so Admin can inspect it with your account details.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("UI / Bug", "Pickup", "Payment").forEach { cat ->
-                                FilterChip(
-                                    selected = shakeCategory == cat,
-                                    onClick = { shakeCategory = cat },
-                                    label = { Text(cat, fontSize = 11.sp) }
-                                )
-                            }
+                dragHandle = { BottomSheetDefaults.DragHandle() }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Report App Issue", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Drag up for full screen • Sent to Admin with your account details.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("UI / Bug", "Pickup", "Payment").forEach { cat ->
+                            FilterChip(
+                                selected = shakeCategory == cat,
+                                onClick = { shakeCategory = cat },
+                                label = { Text(cat, fontSize = 12.sp) }
+                            )
                         }
-                        OutlinedTextField(
-                            value = shakeDescription,
-                            onValueChange = { shakeDescription = it },
-                            label = { Text("What went wrong? *") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
-                },
-                confirmButton = {
-                    Button(
-                        enabled = !isSubmittingReport && shakeDescription.isNotBlank(),
-                        onClick = {
-                            val user = profile ?: return@Button
-                            scope.launch {
-                                isSubmittingReport = true
-                                SupabaseClient.submitIssueReport(
-                                    org.ecovision.app.data.AppIssueReport(
-                                        id = java.util.UUID.randomUUID().toString(),
-                                        userId = user.id,
-                                        userName = user.fullName,
-                                        userUsername = user.username,
-                                        userMobile = user.mobile,
-                                        userRole = user.role,
-                                        userDistrict = user.district,
-                                        userKycStatus = user.kycStatus,
-                                        category = shakeCategory,
-                                        description = shakeDescription.trim(),
-                                        route = currentRoute ?: ""
-                                    )
-                                )
-                                isSubmittingReport = false
-                                shakeDescription = ""
-                                showShakeReportDialog = false
-                                SessionManager.showPopup("Issue Reported ✓", "Sent to Admin with your account details.", PopupType.SUCCESS)
-                            }
-                        }
+                    OutlinedTextField(
+                        value = shakeDescription,
+                        onValueChange = { shakeDescription = it },
+                        label = { Text("What went wrong? *") },
+                        minLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(if (isSubmittingReport) "Sending..." else "Submit Report")
+                        OutlinedButton(
+                            onClick = { showShakeReportDialog = false },
+                            modifier = Modifier.weight(1f),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp)
+                        ) {
+                            Text("Cancel")
+                        }
+                        Button(
+                            enabled = !isSubmittingReport && shakeDescription.isNotBlank(),
+                            modifier = Modifier.weight(1.4f),
+                            shape = androidx.compose.foundation.shape.RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                            onClick = {
+                                val user = profile ?: return@Button
+                                scope.launch {
+                                    isSubmittingReport = true
+                                    SupabaseClient.submitIssueReport(
+                                        org.ecovision.app.data.AppIssueReport(
+                                            id = java.util.UUID.randomUUID().toString(),
+                                            userId = user.id,
+                                            userName = user.fullName,
+                                            userUsername = user.username,
+                                            userMobile = user.mobile,
+                                            userRole = user.role,
+                                            userDistrict = user.district,
+                                            userKycStatus = user.kycStatus,
+                                            category = shakeCategory,
+                                            description = shakeDescription.trim(),
+                                            route = currentRoute ?: ""
+                                        )
+                                    )
+                                    isSubmittingReport = false
+                                    shakeDescription = ""
+                                    showShakeReportDialog = false
+                                    SessionManager.showPopup("Issue Reported ✓", "Sent to Admin with your account details.", PopupType.SUCCESS)
+                                }
+                            }
+                        ) {
+                            Text(if (isSubmittingReport) "Sending..." else "Submit Report", color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Bold)
+                        }
                     }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showShakeReportDialog = false }) { Text("Cancel") }
                 }
-            )
+            }
         }
     }
 }

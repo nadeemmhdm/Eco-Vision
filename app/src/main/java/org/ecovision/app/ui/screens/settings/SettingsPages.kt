@@ -292,56 +292,6 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. Notifications Card
-            item {
-                val hasPushPerm = NotificationHelper.hasNotificationPermission(context)
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(18.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    shadowElevation = 2.dp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable { SessionManager.openNotificationsInbox() }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(TechBlue.copy(alpha = 0.14f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.NotificationsActive, null, tint = TechBlue, modifier = Modifier.size(20.dp))
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "App Alerts & Push Inbox",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = if (hasPushPerm) "Push Alerts Active • Tap to view inbox" else "Enable notifications in Android Settings",
-                                fontSize = 11.sp,
-                                color = if (hasPushPerm) EcoEmerald500 else LeafCoinGold
-                            )
-                        }
-                        StatusBadge(
-                            text = if (unreadNotifCount > 0) "$unreadNotifCount NEW" else "INBOX",
-                            color = if (unreadNotifCount > 0) CoralRed else EcoEmerald500
-                        )
-                    }
-                }
-            }
-
             // 4. Grouped Account & Activity
             item {
                 SectionHeaderRow(title = "Account & Activity")

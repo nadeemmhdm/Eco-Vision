@@ -21,8 +21,9 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
 
-    <!-- Notifications for Pickup Alerts & 2FA -->
+    <!-- Notifications & Haptic Shake Report -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
 
     <application
         android:name=".EcoVisionApplication"

@@ -611,12 +611,36 @@ fun RazorpayCheckoutDialog(
         """.trimIndent()
     }
 
-    AlertDialog(
+    @OptIn(ExperimentalMaterial3Api::class)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    @OptIn(ExperimentalMaterial3Api::class)
+    ModalBottomSheet(
         onDismissRequest = { onDismissOrFail("Checkout closed") },
+        sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("Razorpay Checkout", fontWeight = FontWeight.Bold) },
-        text = {
-            Box(modifier = Modifier.fillMaxWidth().height(420.dp)) {
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text("Razorpay Secure Checkout", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("$planName • Drag up for full screen", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = { onDismissOrFail("Payment cancelled") }) {
+                    Icon(Icons.Default.Close, contentDescription = "Close")
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Box(modifier = Modifier.fillMaxWidth().heightIn(min = 460.dp, max = 640.dp)) {
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
@@ -644,13 +668,8 @@ fun RazorpayCheckoutDialog(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onDismissOrFail("Payment cancelled") }) {
-                Text("Close")
-            }
         }
-    )
+    }
 }
 
 @Composable
