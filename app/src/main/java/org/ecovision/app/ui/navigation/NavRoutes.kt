@@ -54,6 +54,7 @@ sealed class Screen(val route: String, val title: String) {
 
     // Settings & Info Pages
     data object Settings : Screen("settings", "Settings")
+    data object Notifications : Screen("notifications", "Notifications")
     data object Profile : Screen("profile", "Profile & Security")
     data object Security : Screen("security", "Security & Devices")
     data object MyOrders : Screen("my_orders", "My Orders")

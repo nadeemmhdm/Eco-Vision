@@ -463,6 +463,62 @@ object SupabaseClient {
             }
             upsertLocalProfile(created)
 
+            // Record welcome & referral coin transaction history for new user and referrer
+            try {
+                val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }.format(java.util.Date())
+                val welcomeTx = LeafCoinTransaction(
+                    id = UUID.randomUUID().toString(),
+                    userId = created.id,
+                    amount = 50,
+                    type = "welcome_bonus",
+                    description = "Welcome bonus on EcoVision sign up",
+                    createdAt = nowIso
+                )
+                inMemoryTransactions.add(0, welcomeTx)
+                httpClient.post("$REST_URL/leaf_coin_transactions") {
+                    supabaseHeaders()
+                    contentType(ContentType.Application.Json)
+                    setBody(welcomeTx)
+                }
+
+                val refCodeUsed = created.referredBy?.trim()?.takeIf { it.isNotBlank() }
+                if (refCodeUsed != null) {
+                    val refSignupTx = LeafCoinTransaction(
+                        id = UUID.randomUUID().toString(),
+                        userId = created.id,
+                        amount = 50,
+                        type = "referral_bonus",
+                        description = "Referral sign-up bonus (code $refCodeUsed)",
+                        createdAt = nowIso
+                    )
+                    inMemoryTransactions.add(0, refSignupTx)
+                    httpClient.post("$REST_URL/leaf_coin_transactions") {
+                        supabaseHeaders()
+                        contentType(ContentType.Application.Json)
+                        setBody(refSignupTx)
+                    }
+
+                    val referrer = try {
+                        httpClient.get("$REST_URL/profiles") {
+                            supabaseHeaders()
+                            parameter("referral_code", "eq.$refCodeUsed")
+                            parameter("limit", "1")
+                        }.body<List<Profile>>().firstOrNull()
+                    } catch (_: Exception) { null }
+
+                    if (referrer != null && referrer.id != created.id) {
+                        awardLeafCoins(
+                            userId = referrer.id,
+                            coins = 50,
+                            type = "referral_bonus",
+                            description = "Referral reward: ${created.fullName} joined with your code $refCodeUsed"
+                        )
+                    }
+                }
+            } catch (_: Exception) { }
+
             if (agentDetails != null) {
                 try {
                     val agentObj = agentDetails.copy(agentId = created.id)
@@ -788,6 +844,9 @@ object SupabaseClient {
         return normalized.copy(
             agentId = mergedAgentId,
             district = resolvedDistrict,
+            imageUrl = normalized.imageUrl ?: cachedFallback?.imageUrl,
+            scannedImages = normalized.scannedImages.ifEmpty { cachedFallback?.scannedImages ?: emptyList() },
+            binItemIds = normalized.binItemIds.ifEmpty { cachedFallback?.binItemIds ?: emptyList() },
             user = userProf,
             agent = agentProf,
             agentDetails = agentDet
@@ -817,6 +876,9 @@ object SupabaseClient {
                 grouped[item.id] = if (pickIncoming) {
                     item.copy(
                         district = item.district ?: existing.district,
+                        imageUrl = item.imageUrl ?: existing.imageUrl,
+                        scannedImages = item.scannedImages.ifEmpty { existing.scannedImages },
+                        binItemIds = item.binItemIds.ifEmpty { existing.binItemIds },
                         user = item.user ?: existing.user,
                         agent = item.agent ?: existing.agent,
                         agentDetails = item.agentDetails ?: existing.agentDetails
@@ -824,6 +886,9 @@ object SupabaseClient {
                 } else {
                     existing.copy(
                         district = existing.district ?: item.district,
+                        imageUrl = existing.imageUrl ?: item.imageUrl,
+                        scannedImages = existing.scannedImages.ifEmpty { item.scannedImages },
+                        binItemIds = existing.binItemIds.ifEmpty { item.binItemIds },
                         user = existing.user ?: item.user,
                         agent = existing.agent ?: item.agent,
                         agentDetails = existing.agentDetails ?: item.agentDetails
@@ -875,6 +940,7 @@ object SupabaseClient {
             district = resolvedDistrict,
             imageUrl = resolvedImages.firstOrNull(),
             scannedImages = resolvedImages,
+            binItemIds = binItemIds,
             user = userProf
         )
         inMemoryPickupRequests.removeAll { it.id == req.id }
@@ -890,6 +956,11 @@ object SupabaseClient {
                 put("total_estimated_amount", totalAmount)
                 put("pincode", pincode)
                 put("pickup_address", normalizedAddress)
+                if (binItemIds.isNotEmpty()) {
+                    put("bin_item_ids", buildJsonArray {
+                        binItemIds.forEach { add(JsonPrimitive(it)) }
+                    })
+                }
                 if (resolvedImages.isNotEmpty()) {
                     put("image_url", resolvedImages.first())
                     put("scanned_images", buildJsonArray {
@@ -907,15 +978,19 @@ object SupabaseClient {
                 district = resolvedDistrict,
                 imageUrl = (createdRemote?.imageUrl ?: resolvedImages.firstOrNull()),
                 scannedImages = if (createdRemote?.scannedImages?.isNotEmpty() == true) createdRemote.scannedImages else resolvedImages,
+                binItemIds = if (createdRemote?.binItemIds?.isNotEmpty() == true) createdRemote.binItemIds else binItemIds,
                 user = userProf
             )
             inMemoryPickupRequests.removeAll { it.id == created.id }
             inMemoryPickupRequests.add(0, created)
             savePickupRequestsCache(mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()))
 
-            // Mark bin items as in request
+            // Mark bin items as in request (keep in memory with isInRequest=true so cancel/reject can restore)
             for (id in binItemIds) {
-                inMemoryVirtualBinItems.removeAll { it.id == id }
+                val bIdx = inMemoryVirtualBinItems.indexOfFirst { it.id == id }
+                if (bIdx != -1) {
+                    inMemoryVirtualBinItems[bIdx] = inMemoryVirtualBinItems[bIdx].copy(isInRequest = true)
+                }
                 try {
                     httpClient.patch("$REST_URL/virtual_bin_items") {
                         supabaseHeaders()
@@ -1120,10 +1195,51 @@ object SupabaseClient {
 
     suspend fun markAtDoorstep(requestId: String): Boolean = updatePickupProgress(requestId, "at_doorstep")
 
+    private suspend fun restoreVirtualBinItemsForPickup(requestId: String, userId: String) {
+        val all = mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache())
+        val req = all.firstOrNull { it.id == requestId }
+        val targetUserId = req?.userId?.takeIf { it.isNotBlank() } ?: userId
+        val itemIds = req?.binItemIds ?: emptyList()
+
+        // Restore in-memory items immediately
+        inMemoryVirtualBinItems.replaceAll { item ->
+            if (item.userId == targetUserId && (itemIds.isEmpty() || item.id in itemIds)) {
+                item.copy(isInRequest = false)
+            } else {
+                item
+            }
+        }
+
+        // Restore in Supabase virtual_bin_items table
+        if (itemIds.isNotEmpty()) {
+            for (id in itemIds) {
+                try {
+                    httpClient.patch("$REST_URL/virtual_bin_items") {
+                        supabaseHeaders()
+                        parameter("id", "eq.$id")
+                        contentType(ContentType.Application.Json)
+                        setBody(buildJsonObject { put("is_in_request", false) })
+                    }
+                } catch (_: Exception) {}
+            }
+        } else if (targetUserId.isNotBlank()) {
+            try {
+                httpClient.patch("$REST_URL/virtual_bin_items") {
+                    supabaseHeaders()
+                    parameter("user_id", "eq.$targetUserId")
+                    parameter("is_in_request", "eq.true")
+                    contentType(ContentType.Application.Json)
+                    setBody(buildJsonObject { put("is_in_request", false) })
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
     suspend fun rejectPickup(requestId: String, agentId: String, reason: String): Boolean {
         val cleanReason = reason.trim().ifBlank { "Waste image/items did not pass agent verification." }
         val all = mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()).toMutableList()
         val idx = all.indexOfFirst { it.id == requestId }
+        val targetUserId = if (idx != -1) all[idx].userId else ""
         if (idx != -1) {
             all[idx] = all[idx].copy(
                 agentId = agentId,
@@ -1134,6 +1250,7 @@ object SupabaseClient {
             inMemoryPickupRequests.addAll(all)
             savePickupRequestsCache(all)
         }
+        restoreVirtualBinItemsForPickup(requestId, targetUserId)
         return try {
             val resp = httpClient.patch("$REST_URL/pickup_requests") {
                 supabaseHeaders()
@@ -1161,6 +1278,7 @@ object SupabaseClient {
             inMemoryPickupRequests.addAll(all)
             savePickupRequestsCache(all)
         }
+        restoreVirtualBinItemsForPickup(requestId, userId)
         return try {
             val resp = httpClient.patch("$REST_URL/pickup_requests") {
                 supabaseHeaders()
@@ -1843,6 +1961,48 @@ object SupabaseClient {
             }
             true
         } catch (e: Exception) {
+            false
+        }
+    }
+
+    suspend fun awardLeafCoins(userId: String, coins: Int, type: String, description: String): Boolean {
+        val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
+        val tx = LeafCoinTransaction(
+            id = UUID.randomUUID().toString(),
+            userId = userId,
+            amount = coins,
+            type = type,
+            description = description,
+            createdAt = nowIso
+        )
+        inMemoryTransactions.add(0, tx)
+
+        SessionManager.currentProfile.value?.let { curr ->
+            if (curr.id == userId) {
+                SessionManager.updateCurrentProfile(curr.copy(leafCoins = curr.leafCoins + coins))
+            }
+        }
+
+        return try {
+            httpClient.post("$REST_URL/leaf_coin_transactions") {
+                supabaseHeaders()
+                contentType(ContentType.Application.Json)
+                setBody(tx)
+            }
+            val currentCoins = findProfileById(userId)?.leafCoins ?: 0
+            val updatedCoins = currentCoins + coins
+            httpClient.patch("$REST_URL/profiles") {
+                supabaseHeaders()
+                parameter("id", "eq.$userId")
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("leaf_coins", updatedCoins)
+                })
+            }
+            true
+        } catch (_: Exception) {
             false
         }
     }
@@ -3448,10 +3608,21 @@ object SupabaseClient {
     suspend fun getActiveSubscription(subscriberId: String, role: String): ActiveSubscription? {
         val all = getAllSubscriptions()
         val found = all.firstOrNull { it.subscriberId == subscriberId && it.subscriberRole == role }
-        if (found != null) {
-            SessionManager.setActiveSubscription(found)
+        val resolved = if (found != null && found.status == "active" && !found.expiresAt.isNullOrBlank()) {
+            val expMs = runCatching { java.time.OffsetDateTime.parse(found.expiresAt).toInstant().toEpochMilli() }.getOrNull()
+                ?: runCatching { java.time.Instant.parse(found.expiresAt).toEpochMilli() }.getOrNull()
+                ?: Long.MAX_VALUE
+            if (System.currentTimeMillis() > expMs) {
+                val expired = found.copy(status = "expired")
+                activateSubscription(expired)
+                expired
+            } else found
+        } else found
+
+        if (SessionManager.currentProfile.value?.id == subscriberId) {
+            SessionManager.setActiveSubscription(resolved)
         }
-        return found
+        return resolved
     }
 
     suspend fun getAllSubscriptions(): List<ActiveSubscription> {
@@ -3471,19 +3642,32 @@ object SupabaseClient {
     }
 
     suspend fun activateSubscription(sub: ActiveSubscription): Boolean {
+        val nowMs = System.currentTimeMillis()
+        val isoFmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }
+        val computedStartsAt = sub.startsAt?.takeIf { it.isNotBlank() } ?: isoFmt.format(java.util.Date(nowMs))
+        val computedExpiresAt = if (sub.status == "active" && sub.expiresAt.isNullOrBlank() && sub.planId !in listOf("eco_free", "buyer_starter")) {
+            val days = if (sub.billingCycle.equals("yearly", ignoreCase = true)) 365L else 30L
+            isoFmt.format(java.util.Date(nowMs + days * 24L * 60L * 60L * 1000L))
+        } else {
+            sub.expiresAt
+        }
+        val normalizedSub = sub.copy(startsAt = computedStartsAt, expiresAt = computedExpiresAt)
+
         val all = getAllSubscriptions().toMutableList()
-        all.removeAll { it.subscriberId == sub.subscriberId && it.subscriberRole == sub.subscriberRole }
-        all.add(0, sub)
+        all.removeAll { it.subscriberId == normalizedSub.subscriberId && it.subscriberRole == normalizedSub.subscriberRole }
+        all.add(0, normalizedSub)
         try { cachePrefs.edit().putString("cached_all_subs", cacheJson.encodeToString(all)).apply() } catch (_: Exception) {}
-        if (SessionManager.currentProfile.value?.id == sub.subscriberId) {
-            SessionManager.setActiveSubscription(sub)
+        if (SessionManager.currentProfile.value?.id == normalizedSub.subscriberId) {
+            SessionManager.setActiveSubscription(normalizedSub)
         }
         return upsertBridgeRow(
-            id = UUID.nameUUIDFromBytes("sub_${sub.subscriberId}_${sub.subscriberRole}".toByteArray()).toString(),
+            id = UUID.nameUUIDFromBytes("sub_${normalizedSub.subscriberId}_${normalizedSub.subscriberRole}".toByteArray()).toString(),
             reasonTag = "__sys_sub_active__",
-            detailsJson = cacheJson.encodeToString(sub),
-            status = sub.status,
-            userId = sub.subscriberId
+            detailsJson = cacheJson.encodeToString(normalizedSub),
+            status = normalizedSub.status,
+            userId = normalizedSub.subscriberId
         )
     }
 

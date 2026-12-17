@@ -41,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -79,6 +80,7 @@ fun UserHomeScreen(
     val scope = rememberCoroutineScope()
 
     var activePickups by remember { mutableStateOf<List<PickupRequest>>(emptyList()) }
+    var completedPickupsCount by remember { mutableIntStateOf(0) }
     var virtualBinCount by remember { mutableIntStateOf(0) }
     var virtualBinValue by remember { mutableDoubleStateOf(0.0) }
     var isLoading by remember { mutableStateOf(true) }
@@ -156,6 +158,7 @@ fun UserHomeScreen(
                 val sched = scheduleMap[p.id]
                 if (sched != null) p.copy(scheduledDate = sched.first, scheduledTimeSlot = sched.second) else p
             }
+            completedPickupsCount = mergedPickups.count { it.status == "completed" }
             activePickups = mergedPickups.filter { it.status !in listOf("completed", "cancelled") }
             activePickups.forEach { p ->
                 val d = p.scheduledDate
@@ -324,8 +327,8 @@ fun UserHomeScreen(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    val completedCount = activePickups.count { it.status == "completed" }
-                    val pendingCount = activePickups.count { it.status != "completed" }
+                    val completedCount = completedPickupsCount
+                    val pendingCount = activePickups.count { it.status !in listOf("completed", "cancelled", "rejected") }
                     val totalTracked = completedCount + virtualBinCount + pendingCount
                     val recycledPct = if (totalTracked > 0) ((completedCount * 100) / totalTracked).coerceIn(0, 100) else 0
                     val binPct = if (totalTracked > 0) ((virtualBinCount * 100) / totalTracked).coerceIn(0, 100) else 0
@@ -952,7 +955,7 @@ fun UserHomeScreen(
                                 }
                             }
                         }
-                    } else if (pickup.status in listOf("requested", "agent_assigned")) {
+                    } else if (pickup.status == "requested" && !hasAssignedAgent) {
                         val createdMs = remember(pickup.id, pickup.createdAt) {
                             val raw = pickup.createdAt?.trim()
                             if (raw.isNullOrBlank()) null
@@ -1081,8 +1084,8 @@ fun UserHomeScreen(
                         OutlinedButton(
                             onClick = onNavigateToBin,
                             modifier = Modifier
-                                .weight(0.9f)
-                                .heightIn(min = 48.dp),
+                                .weight(1f)
+                                .height(48.dp),
                             shape = RoundedCornerShape(999.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
@@ -1090,7 +1093,7 @@ fun UserHomeScreen(
                             Text(
                                 text = "View Bin",
                                 color = MaterialTheme.colorScheme.onSurface,
-                                fontSize = 12.sp,
+                                fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 softWrap = false
@@ -1100,7 +1103,9 @@ fun UserHomeScreen(
                         EcoButton(
                             text = "Request Pickup",
                             icon = Icons.Default.LocalShipping,
-                            modifier = Modifier.weight(1.4f),
+                            modifier = Modifier
+                                .weight(1.35f)
+                                .height(48.dp),
                             onClick = {
                                 if (profile?.kycStatus == "verified") {
                                     showSchedulePickupModal = true
@@ -1171,21 +1176,36 @@ fun UserHomeScreen(
         }
 
         item {
-            if (!SessionManager.hasPaidSubscription()) {
-                org.ecovision.app.ui.screens.subscription.LockedFeatureGateCard(
-                    featureTitle = "Eco Plus Analytics, Impact Reports & Extra Coin Multiplier",
-                    requiredPlanName = "Eco Plus (₹49/mo)",
-                    onUpgradeClick = onNavigateToSubscriptions
-                )
-            } else {
-                GlassCard(modifier = Modifier.clickable { onNavigateToSubscriptions() }) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("EcoVision Membership: Active ✓", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = EcoEmerald500)
-                        Text("Manage →", fontSize = 12.sp, color = TechBlue, fontWeight = FontWeight.Bold)
+            val activeSubState by SessionManager.activeSubscription.collectAsState()
+            val hasPlus = SessionManager.hasFeature("advanced_analytics")
+            val hasFamily = SessionManager.hasFeature("family_profiles")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!hasPlus) {
+                    org.ecovision.app.ui.screens.subscription.LockedFeatureGateCard(
+                        featureTitle = "Eco Plus Analytics, Impact Reports & Extra Coin Multiplier",
+                        requiredPlanName = "Eco Plus (₹49/mo)",
+                        onUpgradeClick = onNavigateToSubscriptions
+                    )
+                } else {
+                    GlassCard(modifier = Modifier.clickable { onNavigateToSubscriptions() }) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${activeSubState?.planName ?: "Eco Plus"}: Active ✓", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = EcoEmerald500)
+                                Text("Analytics, Impact Reports & Extra Coin Multiplier unlocked", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text("Manage →", fontSize = 12.sp, color = TechBlue, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    if (!hasFamily) {
+                        org.ecovision.app.ui.screens.subscription.LockedFeatureGateCard(
+                            featureTitle = "Multiple Household Profiles & Family Recycling Dashboard",
+                            requiredPlanName = "Eco Family (₹99/mo)",
+                            onUpgradeClick = onNavigateToSubscriptions
+                        )
                     }
                 }
             }
@@ -1247,6 +1267,42 @@ fun UserHomeScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(Icons.Default.LocalShipping, null, tint = EcoEmerald500, modifier = Modifier.size(28.dp))
+                                }
+                            }
+                            val vehicleImg = targetPickup.agentDetails?.vehiclePhotoUrl?.takeIf { it.isNotBlank() }
+                                ?: targetPickup.agent?.kycDocumentUrl?.takeIf { it.isNotBlank() }
+                            if (vehicleImg != null) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                val decodedVehicleBmp = remember(vehicleImg) {
+                                    if (vehicleImg.startsWith("data:image/") && vehicleImg.contains("base64,")) {
+                                        try {
+                                            val b = android.util.Base64.decode(vehicleImg.substringAfter("base64,"), android.util.Base64.DEFAULT)
+                                            android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap()
+                                        } catch (_: Exception) { null }
+                                    } else null
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(150.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.Black.copy(alpha = 0.15f))
+                                ) {
+                                    if (decodedVehicleBmp != null) {
+                                        androidx.compose.foundation.Image(
+                                            bitmap = decodedVehicleBmp,
+                                            contentDescription = "Agent Vehicle Photo",
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                        )
+                                    } else {
+                                        coil.compose.AsyncImage(
+                                            model = vehicleImg,
+                                            contentDescription = "Agent Vehicle Photo",
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop
+                                        )
+                                    }
                                 }
                             }
                         }

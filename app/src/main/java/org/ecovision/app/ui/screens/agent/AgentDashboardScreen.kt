@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
@@ -876,18 +877,18 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                         ) {
                             OutlinedButton(
                                 onClick = { pickupToSchedule = req },
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                                modifier = Modifier.weight(1f).height(48.dp),
                                 shape = RoundedCornerShape(999.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
                             ) {
                                 Icon(Icons.Default.CalendarToday, null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(5.dp))
-                                Text("Schedule Date", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("Schedule Date", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             EcoButton(
                                 text = "Weigh & Complete",
                                 icon = Icons.Default.Balance,
-                                modifier = Modifier.weight(1.3f),
+                                modifier = Modifier.weight(1.3f).height(48.dp),
                                 onClick = {
                                     selectedPickupForWeighing = req
                                     actualScaleWeight = "${req.totalEstimatedWeight}"
@@ -978,15 +979,36 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 if (scanImgs.isNotEmpty()) {
-                                    AsyncImage(
-                                        model = scanImgs.first(),
-                                        contentDescription = "AI Scanned Waste",
-                                        modifier = Modifier
-                                            .size(46.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(Color.Black.copy(alpha = 0.2f)),
-                                        contentScale = ContentScale.Crop
-                                    )
+                                    val firstImg = scanImgs.first()
+                                    val thumbBmp = remember(firstImg) {
+                                        if (firstImg.startsWith("data:image/") && firstImg.contains("base64,")) {
+                                            try {
+                                                val b = android.util.Base64.decode(firstImg.substringAfter("base64,"), android.util.Base64.DEFAULT)
+                                                android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap()
+                                            } catch (_: Exception) { null }
+                                        } else null
+                                    }
+                                    if (thumbBmp != null) {
+                                        androidx.compose.foundation.Image(
+                                            bitmap = thumbBmp,
+                                            contentDescription = "AI Scanned Waste",
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color.Black.copy(alpha = 0.2f)),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    } else {
+                                        AsyncImage(
+                                            model = firstImg,
+                                            contentDescription = "AI Scanned Waste",
+                                            modifier = Modifier
+                                                .size(46.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color.Black.copy(alpha = 0.2f)),
+                                            contentScale = ContentScale.Crop
+                                        )
+                                    }
                                 } else {
                                     Box(
                                         modifier = Modifier
@@ -1017,48 +1039,46 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
 
                         Spacer(modifier = Modifier.height(10.dp))
 
-                        Row(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            AnimatedSwipeToAcceptButton(
+                                text = when {
+                                    profile?.kycStatus != "verified" -> "KYC Required to Accept"
+                                    scanImgs.isNotEmpty() && !isImageVerified -> "Verify Scan & Accept Pickup"
+                                    else -> "Swipe to Accept Pickup"
+                                },
+                                thumbColor = if (profile?.kycStatus == "verified") EcoEmerald600 else LeafCoinGold,
+                                trackColor = (if (profile?.kycStatus == "verified") EcoEmerald600 else LeafCoinGold).copy(alpha = 0.14f),
+                                onSwiped = {
+                                    if (profile?.kycStatus != "verified") {
+                                        SessionManager.showPopup(
+                                            "KYC Verification Required",
+                                            "Complete Admin KYC verification in Profile & Account before accepting pickup requests.",
+                                            PopupType.WARNING
+                                        )
+                                    } else if (scanImgs.isNotEmpty() && !isImageVerified) {
+                                        pickupToInspectImages = req
+                                    } else {
+                                        pickupPendingConfirm = req
+                                    }
+                                }
+                            )
                             OutlinedButton(
                                 onClick = {
                                     rejectReason = ""
                                     pickupToReject = req
                                 },
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralRed),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, CoralRed.copy(alpha = 0.6f)),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                                border = androidx.compose.foundation.BorderStroke(1.dp, CoralRed.copy(alpha = 0.55f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().height(42.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Icon(Icons.Default.Close, null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Reject", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Box(modifier = Modifier.weight(1f)) {
-                                AnimatedSwipeToAcceptButton(
-                                    text = when {
-                                        profile?.kycStatus != "verified" -> "KYC Required"
-                                        scanImgs.isNotEmpty() && !isImageVerified -> "Verify Image & Accept"
-                                        else -> "Swipe to Accept"
-                                    },
-                                    thumbColor = if (profile?.kycStatus == "verified") EcoEmerald600 else LeafCoinGold,
-                                    trackColor = (if (profile?.kycStatus == "verified") EcoEmerald600 else LeafCoinGold).copy(alpha = 0.14f),
-                                    onSwiped = {
-                                        if (profile?.kycStatus != "verified") {
-                                            SessionManager.showPopup(
-                                                "KYC Verification Required",
-                                                "Complete Admin KYC verification in Profile & Account before accepting pickup requests.",
-                                                PopupType.WARNING
-                                            )
-                                        } else if (scanImgs.isNotEmpty() && !isImageVerified) {
-                                            pickupToInspectImages = req
-                                        } else {
-                                            pickupPendingConfirm = req
-                                        }
-                                    }
-                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Reject Pickup Request", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
                         }
                     }

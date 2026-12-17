@@ -84,7 +84,8 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
         }
     }
 
-    LaunchedEffect(profile?.id) {
+    val realtimeTick by SessionManager.realtimeTick.collectAsState()
+    LaunchedEffect(profile?.id, realtimeTick) {
         refresh()
     }
 
@@ -104,6 +105,7 @@ fun LeafCoinWalletScreen(onBack: () -> Unit) {
                 .fillMaxSize()
                 .padding(paddingValues)
                 .padding(horizontal = 20.dp),
+            contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {

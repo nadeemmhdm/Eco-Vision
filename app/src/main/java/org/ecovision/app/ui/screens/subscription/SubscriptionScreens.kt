@@ -568,43 +568,62 @@ fun RazorpayCheckoutDialog(
     onPaymentSuccess: (paymentId: String, orderId: String, signature: String) -> Unit,
     onDismissOrFail: (reason: String) -> Unit
 ) {
-    val html = remember(keyId, orderId, amountPaise) {
+    val safeName = remember(userName) { userName.replace("\\", "\\\\").replace("\"", "\\\"") }
+    val safeEmail = remember(userEmail) { userEmail.replace("\\", "\\\\").replace("\"", "\\\"") }
+    val safePhone = remember(userPhone) { userPhone.filter { it.isDigit() }.takeLast(10) }
+    val safePlan = remember(planName) { planName.replace("\\", "\\\\").replace("\"", "\\\"") }
+    val html = remember(keyId, orderId, amountPaise, safeName, safeEmail, safePhone, safePlan) {
         """
         <!DOCTYPE html>
         <html>
         <head>
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
+          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
           <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
         </head>
         <body style="background:#0f172a;color:#fff;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;">
-          <div style="text-align:center;">
-            <h3>Opening Razorpay Checkout...</h3>
-            <p>$planName</p>
+          <div style="text-align:center;padding:20px;">
+            <h3 style="margin-bottom:6px;">Opening Razorpay Checkout...</h3>
+            <p style="color:#94a3b8;font-size:13px;">$safePlan</p>
           </div>
           <script>
-            var options = {
-              "key": "$keyId",
-              "amount": "$amountPaise",
-              "currency": "INR",
-              "name": "EcoVision",
-              "description": "$planName Subscription",
-              "order_id": "$orderId",
-              "prefill": { "name": "$userName", "email": "$userEmail", "contact": "$userPhone" },
-              "theme": { "color": "#10B981" },
-              "handler": function (response) {
-                AndroidBridge.onSuccess(response.razorpay_payment_id, response.razorpay_order_id, response.razorpay_signature);
-              },
-              "modal": {
-                "ondismiss": function() {
-                  AndroidBridge.onDismiss("Payment cancelled by user");
+            function launchRazorpay() {
+              try {
+                if (typeof Razorpay === 'undefined') {
+                  AndroidBridge.onDismiss("Could not load Razorpay Checkout. Check your internet connection.");
+                  return;
                 }
+                var options = {
+                  "key": "$keyId",
+                  "amount": "$amountPaise",
+                  "currency": "INR",
+                  "name": "EcoVision",
+                  "description": "$safePlan Subscription",
+                  "order_id": "$orderId",
+                  "prefill": { "name": "$safeName", "email": "$safeEmail", "contact": "$safePhone" },
+                  "theme": { "color": "#10B981" },
+                  "handler": function (response) {
+                    AndroidBridge.onSuccess(response.razorpay_payment_id, response.razorpay_order_id, response.razorpay_signature);
+                  },
+                  "modal": {
+                    "ondismiss": function() {
+                      AndroidBridge.onDismiss("Payment cancelled by user");
+                    }
+                  }
+                };
+                var rzp = new Razorpay(options);
+                rzp.on('payment.failed', function (resp) {
+                  AndroidBridge.onDismiss(resp.error && resp.error.description ? resp.error.description : "Payment failed");
+                });
+                rzp.open();
+              } catch (e) {
+                AndroidBridge.onDismiss("Checkout error: " + (e && e.message ? e.message : String(e)));
               }
-            };
-            var rzp = new Razorpay(options);
-            rzp.on('payment.failed', function (resp) {
-              AndroidBridge.onDismiss(resp.error ? resp.error.description : "Payment failed");
-            });
-            rzp.open();
+            }
+            if (document.readyState === 'complete') {
+              launchRazorpay();
+            } else {
+              window.addEventListener('load', launchRazorpay);
+            }
           </script>
         </body>
         </html>
@@ -640,14 +659,35 @@ fun RazorpayCheckoutDialog(
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
-            Box(modifier = Modifier.fillMaxWidth().heightIn(min = 460.dp, max = 640.dp)) {
+            Box(modifier = Modifier.fillMaxWidth().heightIn(min = 520.dp, max = 680.dp)) {
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
+                            android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                            android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
+                            settings.javaScriptCanOpenWindowsAutomatically = true
+                            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                             webChromeClient = WebChromeClient()
-                            webViewClient = WebViewClient()
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldOverrideUrlLoading(
+                                    view: WebView?,
+                                    request: android.webkit.WebResourceRequest?
+                                ): Boolean {
+                                    val urlStr = request?.url?.toString() ?: return false
+                                    if (!urlStr.startsWith("http://") && !urlStr.startsWith("https://")) {
+                                        return try {
+                                            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(urlStr))
+                                            ctx.startActivity(intent)
+                                            true
+                                        } catch (_: Exception) {
+                                            true
+                                        }
+                                    }
+                                    return false
+                                }
+                            }
                             addJavascriptInterface(
                                 object {
                                     @JavascriptInterface

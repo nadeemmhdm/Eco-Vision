@@ -194,17 +194,32 @@ fun CompanyDashboardScreen(
             }
 
             item {
-                if (!SessionManager.hasPaidSubscription()) {
-                    org.ecovision.app.ui.screens.subscription.LockedFeatureGateCard(
-                        featureTitle = "Buyer Pro Analytics, Pooled Lots & ESG Manifests",
-                        requiredPlanName = "Buyer Pro (₹1,499/mo)",
-                        onUpgradeClick = onNavigateToSubscriptions
-                    )
-                } else {
-                    GlassCard(modifier = Modifier.clickable { onNavigateToSubscriptions() }) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                            Text("Company Subscription: Active ✓", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = EcoEmerald500)
-                            Text("Manage →", fontSize = 12.sp, color = TechBlue, fontWeight = FontWeight.Bold)
+                val activeCompSub by SessionManager.activeSubscription.collectAsState()
+                val hasPro = SessionManager.hasFeature("full_godown_feed")
+                val hasEnterprise = SessionManager.hasFeature("multi_branch")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!hasPro) {
+                        org.ecovision.app.ui.screens.subscription.LockedFeatureGateCard(
+                            featureTitle = "Buyer Pro Analytics, Full Godown Feed & ESG Manifests",
+                            requiredPlanName = "Buyer Pro (₹1,499/mo)",
+                            onUpgradeClick = onNavigateToSubscriptions
+                        )
+                    } else {
+                        GlassCard(modifier = Modifier.clickable { onNavigateToSubscriptions() }) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("${activeCompSub?.planName ?: "Buyer Pro"}: Active ✓", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = EcoEmerald500)
+                                    Text("Full Verified Godown Feed, Bulk Pooling & ESG Manifests unlocked", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Text("Manage →", fontSize = 12.sp, color = TechBlue, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (!hasEnterprise) {
+                            org.ecovision.app.ui.screens.subscription.LockedFeatureGateCard(
+                                featureTitle = "Multi-Branch Procurement, API Integration & Custom ESG",
+                                requiredPlanName = "Enterprise Buyer (₹4,999/mo)",
+                                onUpgradeClick = onNavigateToSubscriptions
+                            )
                         }
                     }
                 }
@@ -386,11 +401,12 @@ fun CompanyDashboardScreen(
                             onClick = { lotToPurchase = Pair(entry.key, totalKg) },
                             colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().height(46.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                         ) {
                             Icon(Icons.Default.ShoppingCart, null, tint = Color.White, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Procure Lot & Generate Manifest", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text("Procure Lot & Generate Manifest", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -622,12 +638,13 @@ fun CompanyOrdersScreen(onBack: () -> Unit) {
 
                         OutlinedButton(
                             onClick = { selectedOrder = order },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp)
+                            modifier = Modifier.fillMaxWidth().height(44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Icon(Icons.Default.Download, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("View Digital Dispatch Waybill", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("View Digital Dispatch Waybill", color = MaterialTheme.colorScheme.primary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                         }
                     }
                 }

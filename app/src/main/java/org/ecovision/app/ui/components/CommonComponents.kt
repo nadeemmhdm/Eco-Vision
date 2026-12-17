@@ -879,7 +879,7 @@ fun EcoButton(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -895,17 +895,17 @@ fun EcoButton(
                     imageVector = icon,
                     contentDescription = null,
                     tint = fgColor,
-                    modifier = Modifier.size(19.dp)
+                    modifier = Modifier.size(18.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(7.dp))
             }
             Text(
                 text = text,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
                 color = fgColor,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -1554,31 +1554,33 @@ fun Image3PickupLiveCard(
             }
         }
 
-        // 6. 2 Action Pill Buttons
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OutlinedButton(
-                onClick = onCallClick,
-                modifier = Modifier.weight(1f).height(44.dp),
-                shape = RoundedCornerShape(12.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        // 6. 2 Action Pill Buttons (visible only after an agent accepts the pickup)
+        if (isOnTime) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(Icons.Default.Phone, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Call", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            }
+                OutlinedButton(
+                    onClick = onCallClick,
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Icon(Icons.Default.Phone, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Call", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
 
-            Button(
-                onClick = onVerifyClick,
-                modifier = Modifier.weight(1.5f).height(44.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(verifyButtonIcon, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(verifyButtonText, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Button(
+                    onClick = onVerifyClick,
+                    modifier = Modifier.weight(1.5f).height(44.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(verifyButtonIcon, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(verifyButtonText, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
@@ -1683,8 +1685,10 @@ fun EcoFloatingBottomBar(
                     )
                 }
 
-                // Spacer for the center elevated floating button
-                Spacer(modifier = Modifier.width(64.dp))
+                // Spacer for the center elevated floating button (hidden for Agent role)
+                if (role != "agent") {
+                    Spacer(modifier = Modifier.width(64.dp))
+                }
 
                 // Item 3: Wallet / Redeems / History / ESG
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -1725,61 +1729,60 @@ fun EcoFloatingBottomBar(
             }
         }
 
-        // Center Elevated Floating Scanner Button (FAB) with organic breathing halo
-        val fabInfiniteTransition = rememberInfiniteTransition(label = "fab_pulse")
-        val fabPulseScale by fabInfiniteTransition.animateFloat(
-            initialValue = 1.0f,
-            targetValue = 1.05f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1400, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "fab_scale"
-        )
+        // Center Elevated Floating Scanner Button (FAB) - removed for Agent bottom nav bar
+        if (role != "agent") {
+            val fabInfiniteTransition = rememberInfiniteTransition(label = "fab_pulse")
+            val fabPulseScale by fabInfiniteTransition.animateFloat(
+                initialValue = 1.0f,
+                targetValue = 1.05f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(1400, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse
+                ),
+                label = "fab_scale"
+            )
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .offset(y = (-16).dp)
-                .scale(fabPulseScale)
-                .size(60.dp)
-                .clip(CircleShape)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            EcoEmerald400,
-                            EcoEmerald600,
-                            EcoEmerald700
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = (-16).dp)
+                    .scale(fabPulseScale)
+                    .size(60.dp)
+                    .clip(CircleShape)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                EcoEmerald400,
+                                EcoEmerald600,
+                                EcoEmerald700
+                            )
                         )
                     )
+                    .border(3.5.dp, MaterialTheme.colorScheme.background, CircleShape)
+                    .clickable {
+                        when (role) {
+                            "admin" -> onNavigate("admin_vouchers")
+                            "company" -> onNavigate("company_dashboard")
+                            else -> onCenterScanClick()
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = when (role) {
+                        "admin" -> Icons.Default.CardGiftcard
+                        "company" -> Icons.Default.Search
+                        else -> Icons.Default.QrCodeScanner
+                    },
+                    contentDescription = when (role) {
+                        "admin" -> "Open Voucher Studio"
+                        "company" -> "Browse Godown Feed"
+                        else -> "AI Waste Scan"
+                    },
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
                 )
-                .border(3.5.dp, MaterialTheme.colorScheme.background, CircleShape)
-                .clickable {
-                    when (role) {
-                        "admin" -> onNavigate("admin_vouchers")
-                        "company" -> onNavigate("company_dashboard")
-                        "agent" -> onNavigate("agent_pickups")
-                        else -> onCenterScanClick()
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = when (role) {
-                    "admin" -> Icons.Default.CardGiftcard
-                    "company" -> Icons.Default.Search
-                    "agent" -> Icons.Default.Balance
-                    else -> Icons.Default.QrCodeScanner
-                },
-                contentDescription = when (role) {
-                    "admin" -> "Open Voucher Studio"
-                    "company" -> "Browse Godown Feed"
-                    "agent" -> "Pickups & Scale"
-                    else -> "AI Waste Scan"
-                },
-                tint = Color.White,
-                modifier = Modifier.size(26.dp)
-            )
+            }
         }
     }
 }
@@ -3209,6 +3212,109 @@ fun AnimatedInAppPopupBanner(
 /**
  * Notifications Inbox Modal Dialog showing Admin App Alerts & Announcements.
  */
+/**
+ * Dedicated full-screen Notifications & Alerts page.
+ */
+@Composable
+fun NotificationsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val notifications by SessionManager.notifications.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        SessionManager.syncNotifications(context, triggerAlerts = false)
+        SessionManager.markAllNotificationsRead(context)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+    ) {
+        EcoTopAppBar(
+            title = "Notifications & Alerts",
+            subtitle = "${notifications.size} platform announcements",
+            onBack = onBack,
+            actions = {
+                IconButton(
+                    onClick = {
+                        scope.launch {
+                            SessionManager.syncNotifications(context, triggerAlerts = false)
+                            SessionManager.markAllNotificationsRead(context)
+                        }
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        )
+
+        if (notifications.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                EmptyStateCard(
+                    icon = Icons.Default.NotificationsNone,
+                    title = "No Notifications Yet",
+                    subtitle = "Pickup updates, admin announcements, and account alerts will appear here."
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(top = 12.dp, bottom = 96.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(notifications, key = { it.id }) { alert ->
+                    GlassCard {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            BoxIcon(
+                                icon = Icons.Default.NotificationsActive,
+                                boxColor = EcoEmerald500.copy(alpha = 0.14f),
+                                iconColor = EcoEmerald500
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = alert.title,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = alert.message,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 17.sp
+                                )
+                                val ts = alert.createdAt?.take(16)?.replace("T", " ")
+                                if (!ts.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "$ts • ${alert.targetRole.uppercase()}",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun NotificationsInboxDialog(
     notifications: List<AdminNotification>,

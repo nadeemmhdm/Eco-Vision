@@ -101,6 +101,7 @@ fun AuthScreen(onAuthSuccess: (Profile) -> Unit) {
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var successMessage by remember { mutableStateOf<String?>(null) }
     var isLoading by remember { mutableStateOf(false) }
+    var showBlockedAccountModal by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
@@ -419,9 +420,9 @@ fun AuthScreen(onAuthSuccess: (Profile) -> Unit) {
                                             }
 
                                             if (profile != null && profile.accountStatus in listOf("blocked", "banned")) {
-                                                val blockedMsg = "Your account has been suspended by Admin."
+                                                val blockedMsg = "Your account has been blocked by Admin."
                                                 errorMessage = blockedMsg
-                                                SessionManager.showPopup("Account Suspended", blockedMsg, PopupType.ERROR)
+                                                showBlockedAccountModal = true
                                                 isLoading = false
                                                 return@launch
                                             }
@@ -737,7 +738,8 @@ fun AuthScreen(onAuthSuccess: (Profile) -> Unit) {
                                                                 }
                                                                 if (profile != null) {
                                                                     if (profile.accountStatus in listOf("blocked", "banned")) {
-                                                                        errorMessage = "Your account has been suspended by Admin."
+                                                                        errorMessage = "Your account has been blocked by Admin."
+                                                                        showBlockedAccountModal = true
                                                                         return@launch
                                                                     }
                                                                     val isValid = TotpHelper.verifyTotp(profile.twoFactorSecret, otpCode)
@@ -1477,6 +1479,30 @@ fun AuthScreen(onAuthSuccess: (Profile) -> Unit) {
             },
             containerColor = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp
+        )
+    }
+
+    if (showBlockedAccountModal) {
+        AlertDialog(
+            onDismissRequest = { showBlockedAccountModal = false },
+            containerColor = MaterialTheme.colorScheme.surface,
+            icon = { Icon(Icons.Default.Block, contentDescription = null, tint = CoralRed, modifier = Modifier.size(34.dp)) },
+            title = { Text("Account Blocked", fontWeight = FontWeight.Bold, color = CoralRed) },
+            text = {
+                Text(
+                    "Your account has been blocked by Admin. Please contact support if you believe this is a mistake.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { showBlockedAccountModal = false },
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralRed)
+                ) {
+                    Text("OK", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            }
         )
     }
 }

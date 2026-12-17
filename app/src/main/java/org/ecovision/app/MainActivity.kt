@@ -48,7 +48,7 @@ import org.ecovision.app.theme.*
 import org.ecovision.app.ui.components.AnimatedInAppPopupBanner
 import org.ecovision.app.ui.components.AnimatedNoInternetBanner
 import org.ecovision.app.ui.components.EcoFloatingBottomBar
-import org.ecovision.app.ui.components.NotificationsInboxDialog
+import org.ecovision.app.ui.components.NotificationsScreen
 import org.ecovision.app.ui.navigation.Screen
 import org.ecovision.app.ui.screens.admin.*
 import org.ecovision.app.ui.screens.agent.*
@@ -95,7 +95,26 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
     val popupMessage by SessionManager.popupMessage.collectAsState()
     val notifications by SessionManager.notifications.collectAsState()
     val showNotificationsInbox by SessionManager.showNotificationsInbox.collectAsState()
+    val wasAccountBlockedLogout by SessionManager.wasAccountBlockedLogout.collectAsState()
+    val planActivatedPopup by SessionManager.planActivatedPopup.collectAsState()
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(showNotificationsInbox) {
+        if (showNotificationsInbox) {
+            SessionManager.closeNotificationsInbox()
+            if (navController.currentDestination?.route != Screen.Notifications.route) {
+                navController.navigate(Screen.Notifications.route)
+            }
+        }
+    }
+
+    LaunchedEffect(wasAccountBlockedLogout) {
+        if (wasAccountBlockedLogout) {
+            navController.navigate(Screen.Auth.route) {
+                popUpTo(0) { inclusive = true }
+            }
+        }
+    }
 
     // Shake-to-Report App Issue (active for signed-in accounts only)
     var showShakeReportDialog by remember { mutableStateOf(false) }
@@ -698,6 +717,9 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
                     composable(Screen.Security.route) {
                         SecurityScreen(onBack = { navController.popBackStack() })
                     }
+                    composable(Screen.Notifications.route) {
+                        NotificationsScreen(onBack = { navController.popBackStack() })
+                    }
                     composable(Screen.About.route) {
                         AboutScreen(onBack = { navController.popBackStack() })
                     }
@@ -733,12 +755,60 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
             modifier = Modifier.align(Alignment.TopCenter)
         )
 
-        // Global Notifications Inbox Dialog
-        if (showNotificationsInbox) {
-            NotificationsInboxDialog(
-                notifications = notifications,
-                onMarkAllRead = { SessionManager.markAllNotificationsRead(context) },
-                onDismiss = { SessionManager.closeNotificationsInbox() }
+        if (planActivatedPopup != null) {
+            val activePlanPop = planActivatedPopup!!
+            AlertDialog(
+                onDismissRequest = { SessionManager.dismissPlanActivatedPopup() },
+                containerColor = MaterialTheme.colorScheme.surface,
+                icon = { Icon(Icons.Default.WorkspacePremium, contentDescription = null, tint = EcoEmerald500, modifier = Modifier.size(36.dp)) },
+                title = { Text("Your Plan Is Active!", fontWeight = FontWeight.Bold, color = EcoEmerald500) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            "Your subscription has been successfully activated. Enjoy your premium features!",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "Active Plan: ${activePlanPop.planName}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = LeafCoinGold
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { SessionManager.dismissPlanActivatedPopup() },
+                        colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600)
+                    ) {
+                        Text("Awesome!", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
+            )
+        }
+
+        if (wasAccountBlockedLogout) {
+            AlertDialog(
+                onDismissRequest = { SessionManager.clearBlockedLogoutFlag() },
+                containerColor = MaterialTheme.colorScheme.surface,
+                icon = { Icon(Icons.Default.Block, contentDescription = null, tint = CoralRed, modifier = Modifier.size(34.dp)) },
+                title = { Text("Account Blocked", fontWeight = FontWeight.Bold, color = CoralRed) },
+                text = {
+                    Text(
+                        "Your EcoVision account has been blocked by Admin, so you have been automatically signed out.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { SessionManager.clearBlockedLogoutFlag() },
+                        colors = ButtonDefaults.buttonColors(containerColor = CoralRed)
+                    ) {
+                        Text("OK", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                }
             )
         }
 

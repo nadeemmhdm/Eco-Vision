@@ -602,10 +602,10 @@ fun AdminDashboardScreen(
                                         refresh(showLoader = false)
                                     }
                                 },
-                                modifier = Modifier.weight(1.3f),
+                                modifier = Modifier.weight(1.3f).height(42.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(vertical = 10.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                             ) {
                                 Icon(Icons.Default.CheckCircle, null, tint = Color.White, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -614,7 +614,8 @@ fun AdminDashboardScreen(
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 12.sp,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
 
@@ -625,14 +626,14 @@ fun AdminDashboardScreen(
                                     customRejectionReason = ""
                                     showRejectKycDialog = true
                                 },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).height(42.dp),
                                 colors = ButtonDefaults.buttonColors(containerColor = CoralRed.copy(alpha = 0.14f)),
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(vertical = 10.dp)
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                             ) {
                                 Icon(Icons.Default.Cancel, null, tint = CoralRed, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Reject", color = CoralRed, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1)
+                                Text("Reject", color = CoralRed, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                             }
 
                             if (p.id != currentAdmin?.id && p.role != "admin") {
@@ -1054,13 +1055,13 @@ fun AdminUsersScreen(onBack: () -> Unit) {
                                     userForPasswordChange = p
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = TechBlue.copy(alpha = 0.14f)),
-                                modifier = Modifier.weight(1.2f),
+                                modifier = Modifier.weight(1.2f).height(40.dp),
                                 shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                             ) {
                                 Icon(Icons.Default.Key, null, tint = TechBlue, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Password", color = TechBlue, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("Password", color = TechBlue, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                             }
 
                             if (!isSelf) {
@@ -1082,27 +1083,28 @@ fun AdminUsersScreen(onBack: () -> Unit) {
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (p.accountStatus == "blocked") EcoEmerald600.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant
                                     ),
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).height(40.dp),
                                     shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                                 ) {
                                     Text(
                                         text = if (p.accountStatus == "blocked") "Unblock" else "Block",
                                         color = if (p.accountStatus == "blocked") EcoEmerald600 else CoralRed,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
 
                                 Button(
                                     onClick = { userToDeleteConfirm = p },
                                     colors = ButtonDefaults.buttonColors(containerColor = CoralRed.copy(alpha = 0.14f)),
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.weight(1f).height(40.dp),
                                     shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                                 ) {
-                                    Text("Delete", color = CoralRed, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                    Text("Delete", color = CoralRed, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -1115,15 +1117,15 @@ fun AdminUsersScreen(onBack: () -> Unit) {
                         ) {
                             OutlinedButton(
                                 onClick = { userForRoleManage = p },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).height(40.dp),
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                             ) {
-                                Text("Role: ${p.role.uppercase()}", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                Text("Role: ${p.role.uppercase()}", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                             }
                             OutlinedButton(
                                 onClick = { userForSubManage = p },
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).height(40.dp),
                                 shape = RoundedCornerShape(10.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                             ) {
@@ -1133,6 +1135,7 @@ fun AdminUsersScreen(onBack: () -> Unit) {
                                     fontWeight = FontWeight.Bold,
                                     color = if (userSub != null && userSub.status == "active") EcoEmerald500 else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }

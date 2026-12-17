@@ -54,6 +54,16 @@ object SessionManager {
     private val _activeSubscription = MutableStateFlow<ActiveSubscription?>(null)
     val activeSubscription: StateFlow<ActiveSubscription?> = _activeSubscription.asStateFlow()
 
+    private val _activePlan = MutableStateFlow<SubscriptionPlan?>(null)
+    val activePlan: StateFlow<SubscriptionPlan?> = _activePlan.asStateFlow()
+
+    private val _planActivatedPopup = MutableStateFlow<ActiveSubscription?>(null)
+    val planActivatedPopup: StateFlow<ActiveSubscription?> = _planActivatedPopup.asStateFlow()
+
+    fun dismissPlanActivatedPopup() {
+        _planActivatedPopup.value = null
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
         try {
@@ -144,6 +154,13 @@ object SessionManager {
     private val _bargainOffers = MutableStateFlow<List<BargainOffer>>(emptyList())
     val bargainOffers: StateFlow<List<BargainOffer>> = _bargainOffers.asStateFlow()
 
+    private val _wasAccountBlockedLogout = MutableStateFlow(false)
+    val wasAccountBlockedLogout: StateFlow<Boolean> = _wasAccountBlockedLogout.asStateFlow()
+
+    fun clearBlockedLogoutFlag() {
+        _wasAccountBlockedLogout.value = false
+    }
+
     private var hasSeededUserSync = false
 
     fun openNotificationsInbox() {
@@ -226,8 +243,56 @@ object SessionManager {
             return
         }
 
+        // Check if Admin blocked this user's account -> push notification + auto logout
+        try {
+            val freshProf = SupabaseClient.findProfileById(current.id)
+            if (freshProf != null && freshProf.accountStatus in listOf("blocked", "banned")) {
+                notifyEvent(
+                    context = context,
+                    title = "Account Blocked",
+                    message = "Your EcoVision account has been blocked by Admin. You have been signed out.",
+                    type = PopupType.ERROR,
+                    pushNotification = true
+                )
+                _wasAccountBlockedLogout.value = true
+                logout()
+                return
+            }
+        } catch (_: Exception) {}
+
         try {
             syncNotifications(context, triggerAlerts = true)
+        } catch (_: Exception) {}
+
+        // Sync active subscription & plan permissions from backend (single source of truth)
+        try {
+            val subRole = if (current.role == "company") "company" else "user"
+            val plans = SupabaseClient.getSubscriptionPlans()
+            val latestSub = SupabaseClient.getActiveSubscription(current.id, subRole)
+            val effectivePlanId = if (latestSub != null && latestSub.status == "active" && !isSubscriptionExpired(latestSub)) {
+                latestSub.planId
+            } else {
+                if (subRole == "company") "buyer_starter" else "eco_free"
+            }
+            _activePlan.value = plans.firstOrNull { it.id == effectivePlanId }
+
+            if (latestSub != null && latestSub.status == "active" && !isSubscriptionExpired(latestSub) &&
+                latestSub.planId !in listOf("eco_free", "buyer_starter")
+            ) {
+                val activationKey = "${latestSub.planId}:${latestSub.status}:${latestSub.startsAt ?: ""}"
+                val prefKey = "last_notified_sub_${current.id}"
+                val prevKey = prefs.getString(prefKey, null)
+                if (prevKey != activationKey) {
+                    prefs.edit().putString(prefKey, activationKey).apply()
+                    NotificationHelper.showNotification(
+                        context = context,
+                        title = "Your Plan Is Active!",
+                        message = "${latestSub.planName} has been activated. Enjoy your premium features!",
+                        channelId = NotificationHelper.CHANNEL_ALERTS
+                    )
+                    _planActivatedPopup.value = latestSub
+                }
+            }
         } catch (_: Exception) {}
 
         if (current.role == "user") {
@@ -556,10 +621,61 @@ object SessionManager {
         } catch (_: Exception) { null }
     }
 
+    private fun isSubscriptionExpired(sub: ActiveSubscription): Boolean {
+        val exp = sub.expiresAt?.trim()?.takeIf { it.isNotBlank() } ?: return false
+        val expMs = runCatching { java.time.OffsetDateTime.parse(exp).toInstant().toEpochMilli() }.getOrNull()
+            ?: runCatching { java.time.Instant.parse(exp).toEpochMilli() }.getOrNull()
+            ?: runCatching {
+                java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }.parse(exp)?.time
+            }.getOrNull()
+            ?: return false
+        return System.currentTimeMillis() > expMs
+    }
+
     fun hasPaidSubscription(): Boolean {
         val sub = _activeSubscription.value ?: return false
         if (sub.status != "active") return false
+        if (isSubscriptionExpired(sub)) return false
         return sub.planId !in listOf("eco_free", "buyer_starter")
+    }
+
+    fun hasFeature(featureKey: String): Boolean {
+        val sub = _activeSubscription.value
+        val activePlanId = if (sub != null && sub.status == "active" && !isSubscriptionExpired(sub)) {
+            sub.planId
+        } else {
+            val role = _currentProfile.value?.role
+            if (role == "company") "buyer_starter" else "eco_free"
+        }
+        val plan = _activePlan.value?.takeIf { it.id == activePlanId }
+        if (plan != null && plan.featureLimits.containsKey(featureKey)) {
+            return (plan.featureLimits[featureKey] ?: 0) > 0
+        }
+        return when (activePlanId) {
+            "eco_family" -> featureKey in setOf(
+                "advanced_analytics", "impact_reports", "premium_upcycle",
+                "coin_multiplier", "priority_support", "history_export",
+                "family_profiles", "family_dashboard", "combined_stats"
+            )
+            "eco_plus" -> featureKey in setOf(
+                "advanced_analytics", "impact_reports", "premium_upcycle",
+                "coin_multiplier", "priority_support", "history_export"
+            )
+            "enterprise_buyer" -> featureKey in setOf(
+                "full_godown_feed", "advanced_filters", "bulk_pooling",
+                "purchase_analytics", "download_invoices", "esg_reports",
+                "priority_support", "multi_branch", "multi_employee",
+                "custom_sourcing", "api_integration", "custom_esg"
+            )
+            "buyer_pro" -> featureKey in setOf(
+                "full_godown_feed", "advanced_filters", "bulk_pooling",
+                "purchase_analytics", "download_invoices", "esg_reports",
+                "priority_support"
+            )
+            else -> false
+        }
     }
 
     fun logout() {

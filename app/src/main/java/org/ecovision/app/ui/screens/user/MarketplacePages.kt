@@ -1707,6 +1707,13 @@ fun AddEditUpcycleProductScreen(
                             val outFlag = isOutOfStock || parsedStock <= 0
                             isSaving = true
                             scope.launch {
+                                val uploadedImages = images.map { rawImg ->
+                                    if (rawImg.startsWith("content://") || rawImg.startsWith("file://")) {
+                                        SupabaseClient.uploadProofImage(context, rawImg, folder = "marketplace") ?: rawImg
+                                    } else {
+                                        rawImg
+                                    }
+                                }
                                 val model = (existingProduct ?: MarketplaceProduct(
                                     id = UUID.randomUUID().toString(),
                                     sellerId = seller.id,
@@ -1723,8 +1730,8 @@ fun AddEditUpcycleProductScreen(
                                     stockCount = parsedStock,
                                     isOutOfStock = outFlag,
                                     status = if (outFlag) "out_of_stock" else "active",
-                                    imageUrl = images.firstOrNull(),
-                                    images = images.toList(),
+                                    imageUrl = uploadedImages.firstOrNull(),
+                                    images = uploadedImages,
                                     district = seller.district ?: "Malappuram",
                                     seller = seller
                                 )

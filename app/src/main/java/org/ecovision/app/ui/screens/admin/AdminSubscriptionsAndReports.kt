@@ -96,7 +96,7 @@ fun AdminSubscriptionsScreen(onBack: () -> Unit) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(top = 10.dp, bottom = 96.dp)
+                contentPadding = PaddingValues(top = 10.dp, bottom = 104.dp)
             ) {
                 // Revenue & Subscription KPIs
                 item {
@@ -467,7 +467,7 @@ fun AdminIssueReportsScreen(onBack: () -> Unit) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(top = 10.dp, bottom = 96.dp)
+                contentPadding = PaddingValues(top = 10.dp, bottom = 104.dp)
             ) {
                 items(reports, key = { it.id }) { rep ->
                     GlassCard {

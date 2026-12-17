@@ -196,6 +196,7 @@ data class PickupRequest(
     @SerialName("scheduled_time_slot") val scheduledTimeSlot: String? = null,
     @SerialName("image_url") val imageUrl: String? = null,
     @SerialName("scanned_images") val scannedImages: List<String> = emptyList(),
+    @SerialName("bin_item_ids") val binItemIds: List<String> = emptyList(),
     @SerialName("rejection_reason") val rejectionReason: String? = null,
     // Joined fields for UI convenience
     val user: Profile? = null,
