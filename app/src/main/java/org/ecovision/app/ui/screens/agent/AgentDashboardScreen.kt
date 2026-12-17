@@ -967,6 +967,7 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                             }
                         )
                     }
+                }
             }
             }
         }
