@@ -1375,7 +1375,7 @@ fun UserHomeScreen(
                                 val pcode = profile!!.pincode ?: "676505"
                                 val weight = 12.0
                                 val amount = if (virtualBinValue > 0) virtualBinValue else 240.0
-                                val binItems = SupabaseClient.getVirtualBinItems(profile!!.id)
+                                val binItems = SupabaseClient.getVirtualBin(profile!!.id)
                                 val created = SupabaseClient.createPickupRequest(
                                     userId = profile!!.id,
                                     pincode = pcode,
