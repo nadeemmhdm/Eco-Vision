@@ -2841,8 +2841,11 @@ fun ScannedWasteImageViewerDialog(
                 }
 
                 if (cleanImages.size > 1) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(cleanImages.size) { idx ->
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        cleanImages.forEachIndexed { idx, imgUrl ->
                             val selected = idx == selectedIdx
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
@@ -2855,7 +2858,7 @@ fun ScannedWasteImageViewerDialog(
                                     .clickable { selectedIdx = idx }
                             ) {
                                 AsyncImage(
-                                    model = cleanImages[idx],
+                                    model = imgUrl,
                                     contentDescription = "Scan ${idx + 1}",
                                     modifier = Modifier.fillMaxSize(),
                                     contentScale = ContentScale.Crop

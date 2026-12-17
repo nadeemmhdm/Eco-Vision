@@ -388,7 +388,7 @@ fun AiScanScreen(
                                     val currentUserId = profile?.id ?: "user-adhil"
                                     val rawImg = result.imageUrl
                                     val uploadedImg = if (!rawImg.isNullOrBlank() && (rawImg.startsWith("content://") || rawImg.startsWith("file://"))) {
-                                        SupabaseClient.uploadProofImage(context, Uri.parse(rawImg), folder = "waste_scans") ?: rawImg
+                                        SupabaseClient.uploadProofImage(context, rawImg, folder = "waste_scans") ?: rawImg
                                     } else {
                                         rawImg
                                     }
@@ -959,7 +959,7 @@ fun AiScanScreen(
                                             val currentUserId = profile?.id ?: "user-adhil"
                                             val rawImg = result.imageUrl
                                             val uploadedImg = if (!rawImg.isNullOrBlank() && (rawImg.startsWith("content://") || rawImg.startsWith("file://"))) {
-                                                SupabaseClient.uploadProofImage(context, Uri.parse(rawImg), folder = "waste_scans") ?: rawImg
+                                                SupabaseClient.uploadProofImage(context, rawImg, folder = "waste_scans") ?: rawImg
                                             } else {
                                                 rawImg
                                             }
