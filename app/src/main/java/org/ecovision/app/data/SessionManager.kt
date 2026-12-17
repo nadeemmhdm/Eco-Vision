@@ -284,7 +284,7 @@ object SessionManager {
                 val prevKey = prefs.getString(prefKey, null)
                 if (prevKey != activationKey) {
                     prefs.edit().putString(prefKey, activationKey).apply()
-                    NotificationHelper.showNotification(
+                    NotificationHelper.showPushNotification(
                         context = context,
                         title = "Your Plan Is Active!",
                         message = "${latestSub.planName} has been activated. Enjoy your premium features!",
