@@ -841,9 +841,13 @@ object SupabaseClient {
         totalWeight: Double,
         totalAmount: Double,
         binItemIds: List<String>,
-        district: String? = null
+        district: String? = null,
+        scannedImages: List<String> = emptyList()
     ): PickupRequest? {
         val reqId = UUID.randomUUID().toString()
+        val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date())
         val userProf = findProfileById(userId) ?: SessionManager.currentProfile.value?.takeIf { it.id == userId }
         val resolvedDistrict = district?.takeIf { it.isNotBlank() }
             ?: userProf?.district
@@ -851,6 +855,13 @@ object SupabaseClient {
             ?: "Malappuram"
         val normalizedAddress = if (address.contains(resolvedDistrict, ignoreCase = true)) address
         else "$address, $resolvedDistrict"
+
+        val resolvedImages = (scannedImages + inMemoryVirtualBinItems
+            .filter { it.userId == userId && (binItemIds.isEmpty() || it.id in binItemIds) }
+            .mapNotNull { it.imageUrl })
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinct()
 
         val req = PickupRequest(
             id = reqId,
@@ -860,7 +871,10 @@ object SupabaseClient {
             totalEstimatedAmount = totalAmount,
             pincode = pincode,
             pickupAddress = normalizedAddress,
+            createdAt = nowIso,
             district = resolvedDistrict,
+            imageUrl = resolvedImages.firstOrNull(),
+            scannedImages = resolvedImages,
             user = userProf
         )
         inMemoryPickupRequests.removeAll { it.id == req.id }
@@ -876,6 +890,12 @@ object SupabaseClient {
                 put("total_estimated_amount", totalAmount)
                 put("pincode", pincode)
                 put("pickup_address", normalizedAddress)
+                if (resolvedImages.isNotEmpty()) {
+                    put("image_url", resolvedImages.first())
+                    put("scanned_images", buildJsonArray {
+                        resolvedImages.forEach { add(JsonPrimitive(it)) }
+                    })
+                }
             }
             val createdRemote = httpClient.post("$REST_URL/pickup_requests") {
                 supabaseHeaders(preferReturn = true)
@@ -885,6 +905,8 @@ object SupabaseClient {
 
             val created = (createdRemote ?: req).copy(
                 district = resolvedDistrict,
+                imageUrl = (createdRemote?.imageUrl ?: resolvedImages.firstOrNull()),
+                scannedImages = if (createdRemote?.scannedImages?.isNotEmpty() == true) createdRemote.scannedImages else resolvedImages,
                 user = userProf
             )
             inMemoryPickupRequests.removeAll { it.id == created.id }
@@ -1097,6 +1119,64 @@ object SupabaseClient {
     }
 
     suspend fun markAtDoorstep(requestId: String): Boolean = updatePickupProgress(requestId, "at_doorstep")
+
+    suspend fun rejectPickup(requestId: String, agentId: String, reason: String): Boolean {
+        val cleanReason = reason.trim().ifBlank { "Waste image/items did not pass agent verification." }
+        val all = mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()).toMutableList()
+        val idx = all.indexOfFirst { it.id == requestId }
+        if (idx != -1) {
+            all[idx] = all[idx].copy(
+                agentId = agentId,
+                status = "rejected",
+                rejectionReason = cleanReason
+            )
+            inMemoryPickupRequests.clear()
+            inMemoryPickupRequests.addAll(all)
+            savePickupRequestsCache(all)
+        }
+        return try {
+            val resp = httpClient.patch("$REST_URL/pickup_requests") {
+                supabaseHeaders()
+                parameter("id", "eq.$requestId")
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("agent_id", agentId)
+                    put("status", "rejected")
+                    put("rejection_reason", cleanReason)
+                })
+            }
+            resp.ensureOk("rejectPickup")
+        } catch (e: Exception) {
+            Log.w("SupabaseClient", "rejectPickup exception: ${e.message}")
+            idx != -1
+        }
+    }
+
+    suspend fun cancelPickupRequest(requestId: String, userId: String): Boolean {
+        val all = mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()).toMutableList()
+        val idx = all.indexOfFirst { it.id == requestId }
+        if (idx != -1) {
+            all[idx] = all[idx].copy(status = "cancelled")
+            inMemoryPickupRequests.clear()
+            inMemoryPickupRequests.addAll(all)
+            savePickupRequestsCache(all)
+        }
+        return try {
+            val resp = httpClient.patch("$REST_URL/pickup_requests") {
+                supabaseHeaders()
+                parameter("id", "eq.$requestId")
+                parameter("user_id", "eq.$userId")
+                contentType(ContentType.Application.Json)
+                setBody(buildJsonObject {
+                    put("status", "cancelled")
+                })
+            }
+            resp.ensureOk("cancelPickupRequest")
+        } catch (e: Exception) {
+            Log.w("SupabaseClient", "cancelPickupRequest exception: ${e.message}")
+            idx != -1
+        }
+    }
 
     suspend fun updateSpotWeightAndPrice(requestId: String, actualWeight: Double, finalAmount: Double): Boolean {
         val all = mergePickupsById(inMemoryPickupRequests + loadPickupRequestsCache()).toMutableList()

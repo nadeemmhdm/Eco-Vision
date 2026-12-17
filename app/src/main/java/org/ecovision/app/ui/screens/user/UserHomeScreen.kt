@@ -919,6 +919,97 @@ fun UserHomeScreen(
                         },
                         verifyButtonText = if (!hasAssignedAgent) "Awaiting Agent" else "Verify Vehicle"
                     )
+
+                    if (pickup.status == "rejected") {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        GlassCard {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Pickup Request Rejected",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = CoralRed
+                                    )
+                                    Text(
+                                        text = pickup.rejectionReason ?: "Agent could not verify the waste scan/items.",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        val uid = profile?.id ?: return@launch
+                                        SupabaseClient.cancelPickupRequest(pickup.id, uid)
+                                        activePickups = activePickups.filterNot { it.id == pickup.id }
+                                    }
+                                }) {
+                                    Text("Dismiss", color = CoralRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    } else if (pickup.status in listOf("requested", "agent_assigned")) {
+                        val createdMs = remember(pickup.id, pickup.createdAt) {
+                            val raw = pickup.createdAt?.trim()
+                            if (raw.isNullOrBlank()) null
+                            else runCatching { java.time.OffsetDateTime.parse(raw).toInstant().toEpochMilli() }.getOrNull()
+                                ?: runCatching { java.time.Instant.parse(raw).toEpochMilli() }.getOrNull()
+                                ?: runCatching {
+                                    java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                                        timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                    }.parse(raw)?.time
+                                }.getOrNull()
+                        }
+                        var nowMs by remember(pickup.id) { mutableLongStateOf(System.currentTimeMillis()) }
+                        val cancelWindowMs = 15L * 60L * 1000L
+                        val remainingMs = if (createdMs != null) (createdMs + cancelWindowMs) - nowMs else 0L
+
+                        LaunchedEffect(pickup.id, createdMs) {
+                            while (createdMs != null && (createdMs + cancelWindowMs) > System.currentTimeMillis()) {
+                                nowMs = System.currentTimeMillis()
+                                kotlinx.coroutines.delay(1000L)
+                            }
+                            nowMs = System.currentTimeMillis()
+                        }
+
+                        if (remainingMs > 0L) {
+                            val mins = (remainingMs / 60000L).toInt()
+                            val secs = ((remainingMs % 60000L) / 1000L).toInt()
+                            Spacer(modifier = Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        val uid = profile?.id ?: return@launch
+                                        SupabaseClient.cancelPickupRequest(pickup.id, uid)
+                                        activePickups = activePickups.filterNot { it.id == pickup.id }
+                                        SessionManager.notifyEvent(
+                                            context = context,
+                                            title = "Pickup Request Cancelled",
+                                            message = "Your doorstep pickup request was cancelled within the 15-minute window.",
+                                            type = PopupType.INFO,
+                                            pushNotification = false
+                                        )
+                                    }
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralRed),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, CoralRed.copy(alpha = 0.55f)),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.Cancel, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Cancel Pickup Request (${String.format(java.util.Locale.US, "%02d:%02d", mins, secs)} left)",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1284,14 +1375,16 @@ fun UserHomeScreen(
                                 val pcode = profile!!.pincode ?: "676505"
                                 val weight = 12.0
                                 val amount = if (virtualBinValue > 0) virtualBinValue else 240.0
+                                val binItems = SupabaseClient.getVirtualBinItems(profile!!.id)
                                 val created = SupabaseClient.createPickupRequest(
                                     userId = profile!!.id,
                                     pincode = pcode,
                                     address = addr,
                                     totalWeight = weight,
                                     totalAmount = amount,
-                                    binItemIds = emptyList(),
-                                    district = profile!!.district
+                                    binItemIds = binItems.map { it.id },
+                                    district = profile!!.district,
+                                    scannedImages = binItems.mapNotNull { it.imageUrl }.filter { it.isNotBlank() }.distinct()
                                 )
                                 if (created != null) {
                                     activePickups = listOf(created) + activePickups

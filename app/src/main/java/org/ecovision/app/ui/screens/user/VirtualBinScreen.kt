@@ -299,7 +299,8 @@ fun VirtualBinScreen(
                                         totalWeight = totalWeight,
                                         totalAmount = totalAmount,
                                         binItemIds = binItems.map { it.id },
-                                        district = profile!!.district
+                                        district = profile!!.district,
+                                        scannedImages = binItems.mapNotNull { it.imageUrl }.filter { it.isNotBlank() }.distinct()
                                     )
                                     if (req != null) {
                                         SessionManager.notifyEvent(

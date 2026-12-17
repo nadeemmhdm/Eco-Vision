@@ -19,7 +19,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import coil.compose.AsyncImage
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -308,6 +310,7 @@ fun AgentDashboardScreen(
 // =========================================================================
 // PAGE 2: AGENT DOORSTEP PICKUPS & STORE ORDERS (Swipe-to-Accept + Confirm Modal)
 // =========================================================================
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AgentPickupsScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -331,6 +334,10 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
     var selectedPickupForWeighing by remember { mutableStateOf<PickupRequest?>(null) }
     var actualScaleWeight by remember { mutableStateOf("") }
     var pickupPendingConfirm by remember { mutableStateOf<PickupRequest?>(null) }
+    var pickupToInspectImages by remember { mutableStateOf<PickupRequest?>(null) }
+    var pickupToReject by remember { mutableStateOf<PickupRequest?>(null) }
+    var rejectReason by remember { mutableStateOf("") }
+    var verifiedImageRequestIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var orderPendingConfirm by remember { mutableStateOf<MarketplaceOrder?>(null) }
     var popupNotice by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -948,24 +955,112 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                         Text(text = "Pickup Location: ${req.pickupAddress}", color = MaterialTheme.colorScheme.onSurface, fontSize = 12.sp)
                         Text(text = "District: ${req.district ?: profile?.district ?: "Local"} • Pincode: ${req.pincode}", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 11.sp)
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        val scanImgs = remember(req.id, req.scannedImages, req.imageUrl) {
+                            (req.scannedImages + listOfNotNull(req.imageUrl)).filter { it.isNotBlank() }.distinct()
+                        }
+                        val isImageVerified = req.id in verifiedImageRequestIds
 
-                        AnimatedSwipeToAcceptButton(
-                            text = if (profile?.kycStatus == "verified") "Swipe to Accept Pickup" else "KYC Required to Accept",
-                            thumbColor = if (profile?.kycStatus == "verified") EcoEmerald600 else LeafCoinGold,
-                            trackColor = (if (profile?.kycStatus == "verified") EcoEmerald600 else LeafCoinGold).copy(alpha = 0.14f),
-                            onSwiped = {
-                                if (profile?.kycStatus == "verified") {
-                                    pickupPendingConfirm = req
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (isImageVerified) EcoEmerald500.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { pickupToInspectImages = req }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (scanImgs.isNotEmpty()) {
+                                    AsyncImage(
+                                        model = scanImgs.first(),
+                                        contentDescription = "AI Scanned Waste",
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color.Black.copy(alpha = 0.2f)),
+                                        contentScale = ContentScale.Crop
+                                    )
                                 } else {
-                                    SessionManager.showPopup(
-                                        "KYC Verification Required",
-                                        "Complete Admin KYC verification in Profile & Account before accepting pickup requests.",
-                                        PopupType.WARNING
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(TechBlue.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Default.PhotoLibrary, null, tint = TechBlue, modifier = Modifier.size(22.dp))
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (scanImgs.isNotEmpty()) "AI Scanned Waste (${scanImgs.size} photo${if (scanImgs.size > 1) "s" else ""})" else "AI Waste Scan",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (isImageVerified) "Verified by you ✓ • Tap to view/download" else "Tap to view, download & verify before accepting",
+                                        fontSize = 10.sp,
+                                        color = if (isImageVerified) EcoEmerald500 else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
+                                Icon(Icons.Default.OpenInFull, null, tint = EcoEmerald500, modifier = Modifier.size(16.dp))
                             }
-                        )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    rejectReason = ""
+                                    pickupToReject = req
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralRed),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, CoralRed.copy(alpha = 0.6f)),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
+                            ) {
+                                Icon(Icons.Default.Close, null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Reject", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Box(modifier = Modifier.weight(1f)) {
+                                AnimatedSwipeToAcceptButton(
+                                    text = when {
+                                        profile?.kycStatus != "verified" -> "KYC Required"
+                                        scanImgs.isNotEmpty() && !isImageVerified -> "Verify Image & Accept"
+                                        else -> "Swipe to Accept"
+                                    },
+                                    thumbColor = if (profile?.kycStatus == "verified") EcoEmerald600 else LeafCoinGold,
+                                    trackColor = (if (profile?.kycStatus == "verified") EcoEmerald600 else LeafCoinGold).copy(alpha = 0.14f),
+                                    onSwiped = {
+                                        if (profile?.kycStatus != "verified") {
+                                            SessionManager.showPopup(
+                                                "KYC Verification Required",
+                                                "Complete Admin KYC verification in Profile & Account before accepting pickup requests.",
+                                                PopupType.WARNING
+                                            )
+                                        } else if (scanImgs.isNotEmpty() && !isImageVerified) {
+                                            pickupToInspectImages = req
+                                        } else {
+                                            pickupPendingConfirm = req
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -973,26 +1068,58 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
         }
     }
 
-    // Schedule Date Modal for Waste Pickup (with 5:00 AM morning reminder)
+    // Schedule Date Modal for Waste Pickup (with DatePicker, TimePicker & 5:00 AM morning reminder)
     if (pickupToSchedule != null) {
         val targetReq = pickupToSchedule!!
         val dateFmt = remember { java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US) }
         val dayChoices = remember {
-            (0..6).map { offset ->
+            (0..5).map { offset ->
                 val cal = java.util.Calendar.getInstance().apply { add(java.util.Calendar.DAY_OF_YEAR, offset) }
                 dateFmt.format(cal.time)
             }
         }
         var chosenDate by remember(targetReq.id) { mutableStateOf(targetReq.scheduledDate ?: dayChoices.first()) }
-        var chosenSlot by remember(targetReq.id) { mutableStateOf(targetReq.scheduledTimeSlot ?: "09:00 AM - 12:00 PM") }
+        var chosenSlot by remember(targetReq.id) { mutableStateOf(targetReq.scheduledTimeSlot ?: "09:00 AM") }
+        var showDatePicker by remember { mutableStateOf(false) }
+        var showTimePicker by remember { mutableStateOf(false) }
+
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = runCatching {
+                java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }.parse(chosenDate)?.time
+            }.getOrNull() ?: System.currentTimeMillis()
+        )
+        val timePickerState = rememberTimePickerState(
+            initialHour = 9,
+            initialMinute = 0,
+            is24Hour = false
+        )
 
         AlertDialog(
             onDismissRequest = { pickupToSchedule = null },
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Schedule Pickup Date", fontWeight = FontWeight.Bold) },
+            title = { Text("Schedule Pickup Date & Time", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Pick a date & time slot. A 5:00 AM morning reminder will be scheduled for the user.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Choose any pickup date and exact time. A 5:00 AM morning reminder will be scheduled for the user.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    // Date Picker Trigger + Selected Date Display
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp), tint = EcoEmerald500)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Date: $chosenDate (Tap to Pick Date)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    // Quick Date Chips
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         dayChoices.chunked(3).forEach { rowDates ->
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1006,12 +1133,25 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                             }
                         }
                     }
+
+                    // Time Picker Trigger + Selected Time Display
+                    OutlinedButton(
+                        onClick = { showTimePicker = true },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.Schedule, contentDescription = null, modifier = Modifier.size(18.dp), tint = TechBlue)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Time: $chosenSlot (Tap to Pick Time)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+
+                    // Quick Time Slot Chips
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("09:00 AM - 12:00 PM", "02:00 PM - 05:00 PM").forEach { slot ->
+                        listOf("09:00 AM", "02:00 PM", "05:00 PM").forEach { slot ->
                             FilterChip(
                                 selected = chosenSlot == slot,
                                 onClick = { chosenSlot = slot },
-                                label = { Text(slot.substringBefore(" -"), fontSize = 11.sp) }
+                                label = { Text(slot, fontSize = 11.sp) }
                             )
                         }
                     }
@@ -1042,6 +1182,174 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
             },
             dismissButton = {
                 TextButton(onClick = { pickupToSchedule = null }) { Text("Cancel") }
+            }
+        )
+
+        if (showDatePicker) {
+            DatePickerDialog(
+                onDismissRequest = { showDatePicker = false },
+                confirmButton = {
+                    TextButton(onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            val utcFmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply {
+                                timeZone = java.util.TimeZone.getTimeZone("UTC")
+                            }
+                            chosenDate = utcFmt.format(java.util.Date(millis))
+                        }
+                        showDatePicker = false
+                    }) {
+                        Text("OK", fontWeight = FontWeight.Bold, color = EcoEmerald500)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+                }
+            ) {
+                DatePicker(state = datePickerState)
+            }
+        }
+
+        if (showTimePicker) {
+            AlertDialog(
+                onDismissRequest = { showTimePicker = false },
+                containerColor = MaterialTheme.colorScheme.surface,
+                title = { Text("Select Pickup Time", fontWeight = FontWeight.Bold) },
+                text = {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        TimePicker(state = timePickerState)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val h24 = timePickerState.hour
+                        val min = timePickerState.minute
+                        val amPm = if (h24 < 12) "AM" else "PM"
+                        val h12 = when {
+                            h24 == 0 -> 12
+                            h24 > 12 -> h24 - 12
+                            else -> h24
+                        }
+                        chosenSlot = String.format(java.util.Locale.US, "%02d:%02d %s", h12, min, amPm)
+                        showTimePicker = false
+                    }) {
+                        Text("OK", fontWeight = FontWeight.Bold, color = EcoEmerald500)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showTimePicker = false }) { Text("Cancel") }
+                }
+            )
+        }
+    }
+
+    // AI Scanned Waste Image Viewer & Verify Modal
+    if (pickupToInspectImages != null) {
+        val req = pickupToInspectImages!!
+        val imgs = (req.scannedImages + listOfNotNull(req.imageUrl)).filter { it.isNotBlank() }.distinct()
+        ScannedWasteImageViewerDialog(
+            images = imgs,
+            citizenName = req.user?.fullName ?: "Household User",
+            pickupSummary = "${req.totalEstimatedWeight} kg • Est. ₹${req.totalEstimatedAmount.toInt()}",
+            onDismiss = { pickupToInspectImages = null },
+            onVerifyAndAccept = {
+                verifiedImageRequestIds = verifiedImageRequestIds + req.id
+                pickupToInspectImages = null
+                if (profile?.kycStatus == "verified") {
+                    pickupPendingConfirm = req
+                } else {
+                    SessionManager.showPopup(
+                        "KYC Verification Required",
+                        "Image verified. Complete Admin KYC verification in Profile & Account before accepting.",
+                        PopupType.WARNING
+                    )
+                }
+            },
+            onReject = {
+                pickupToInspectImages = null
+                rejectReason = ""
+                pickupToReject = req
+            }
+        )
+    }
+
+    // Reject Pickup Request Modal
+    if (pickupToReject != null) {
+        val req = pickupToReject!!
+        val quickReasons = listOf(
+            "Unclear / invalid waste photo",
+            "Non-recyclable items",
+            "Weight estimate mismatch",
+            "Outside pickup zone"
+        )
+        AlertDialog(
+            onDismissRequest = { pickupToReject = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            icon = { Icon(Icons.Default.Cancel, null, tint = CoralRed, modifier = Modifier.size(30.dp)) },
+            title = { Text("Reject Pickup Request", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Select or enter a reason for rejecting ${req.user?.fullName ?: "this user"}'s pickup request:",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    quickReasons.forEach { preset ->
+                        Surface(
+                            color = if (rejectReason == preset) CoralRed.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (rejectReason == preset) CoralRed else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { rejectReason = preset }
+                        ) {
+                            Text(
+                                text = preset,
+                                fontSize = 12.sp,
+                                color = if (rejectReason == preset) CoralRed else MaterialTheme.colorScheme.onSurface,
+                                fontWeight = if (rejectReason == preset) FontWeight.Bold else FontWeight.Normal,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = rejectReason,
+                        onValueChange = { rejectReason = it },
+                        label = { Text("Custom reason (optional)", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralRed),
+                    onClick = {
+                        val finalReason = rejectReason.trim().ifBlank { "Waste image/items did not pass agent verification." }
+                        pickupToReject = null
+                        scope.launch {
+                            val agentId = profile?.id ?: return@launch
+                            SupabaseClient.rejectPickup(req.id, agentId, finalReason)
+                            SessionManager.notifyEvent(
+                                context = context,
+                                title = "Pickup Request Rejected",
+                                message = "Rejected request from ${req.user?.fullName ?: "citizen"}: $finalReason",
+                                type = PopupType.WARNING,
+                                pushNotification = false
+                            )
+                            refresh()
+                        }
+                    }
+                ) {
+                    Text("Confirm Reject", color = Color.White, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pickupToReject = null }) {
+                    Text("Cancel")
+                }
             }
         )
     }

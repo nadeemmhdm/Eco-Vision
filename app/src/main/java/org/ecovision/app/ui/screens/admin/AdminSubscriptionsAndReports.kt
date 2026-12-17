@@ -52,6 +52,7 @@ fun AdminSubscriptionsScreen(onBack: () -> Unit) {
     var promoTargetId by remember { mutableStateOf("") }
     var promoRole by remember { mutableStateOf("user") }
     var promoPlanId by remember { mutableStateOf("eco_plus") }
+    var selectedPlanRoleFilter by remember { mutableStateOf("user") }
 
     fun refresh() {
         scope.launch {
@@ -201,11 +202,23 @@ fun AdminSubscriptionsScreen(onBack: () -> Unit) {
                     }
                 }
 
-                // Plans Management
+                // Plans Management (Role-based: User & Company only)
+                val roleFilteredPlans = plans.filter { it.targetRole == selectedPlanRoleFilter }
                 item {
-                    Text("Manage Subscription Plans (${plans.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Manage Subscription Plans (${roleFilteredPlans.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("user" to "User Plans", "company" to "Company Plans").forEach { (roleKey, label) ->
+                                FilterChip(
+                                    selected = selectedPlanRoleFilter == roleKey,
+                                    onClick = { selectedPlanRoleFilter = roleKey },
+                                    label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                                )
+                            }
+                        }
+                    }
                 }
-                items(plans, key = { it.id }) { plan ->
+                items(roleFilteredPlans, key = { it.id }) { plan ->
                     GlassCard {
                         Row(
                             modifier = Modifier.fillMaxWidth(),

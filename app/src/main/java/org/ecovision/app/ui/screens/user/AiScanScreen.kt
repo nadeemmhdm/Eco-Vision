@@ -386,12 +386,18 @@ fun AiScanScreen(
                             onClick = {
                                 scope.launch {
                                     val currentUserId = profile?.id ?: "user-adhil"
+                                    val rawImg = result.imageUrl
+                                    val uploadedImg = if (!rawImg.isNullOrBlank() && (rawImg.startsWith("content://") || rawImg.startsWith("file://"))) {
+                                        SupabaseClient.uploadProofImage(context, Uri.parse(rawImg), folder = "waste_scans") ?: rawImg
+                                    } else {
+                                        rawImg
+                                    }
                                     val item = VirtualBinItem(
                                         id = UUID.randomUUID().toString(),
                                         userId = currentUserId,
                                         categoryId = selectedCategoryId,
                                         aiConfidence = result.confidence,
-                                        imageUrl = result.imageUrl,
+                                        imageUrl = uploadedImg,
                                         estimatedWeightKg = estimatedWeight,
                                         estimatedPrice = estimatedTotal
                                     )
@@ -951,12 +957,18 @@ fun AiScanScreen(
                                     onClick = {
                                         scope.launch {
                                             val currentUserId = profile?.id ?: "user-adhil"
+                                            val rawImg = result.imageUrl
+                                            val uploadedImg = if (!rawImg.isNullOrBlank() && (rawImg.startsWith("content://") || rawImg.startsWith("file://"))) {
+                                                SupabaseClient.uploadProofImage(context, Uri.parse(rawImg), folder = "waste_scans") ?: rawImg
+                                            } else {
+                                                rawImg
+                                            }
                                             val item = VirtualBinItem(
                                                 id = UUID.randomUUID().toString(),
                                                 userId = currentUserId,
                                                 categoryId = selectedCategoryId,
                                                 aiConfidence = result.confidence,
-                                                imageUrl = result.imageUrl,
+                                                imageUrl = uploadedImg,
                                                 estimatedWeightKg = estimatedWeight,
                                                 estimatedPrice = estimatedTotal
                                             )

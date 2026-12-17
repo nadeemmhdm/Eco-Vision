@@ -1224,6 +1224,21 @@ fun Image3PickupLiveCard(
             } else {
                 "https://maps.google.com/maps?q=$destQuery&z=15&output=embed"
             }
+            val embedHtml = """
+                <!DOCTYPE html>
+                <html>
+                <head>
+                  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+                  <style>
+                    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+                    iframe { border: 0; width: 100%; height: 100%; display: block; }
+                  </style>
+                </head>
+                <body>
+                  <iframe src="$embedUrl" allowfullscreen loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+                </body>
+                </html>
+            """.trimIndent()
             if (isOnline) {
                 androidx.compose.ui.viewinterop.AndroidView(
                     factory = { ctx ->
@@ -1231,12 +1246,14 @@ fun Image3PickupLiveCard(
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             webViewClient = android.webkit.WebViewClient()
-                            loadUrl(embedUrl)
+                            tag = embedUrl
+                            loadDataWithBaseURL("https://maps.google.com", embedHtml, "text/html", "UTF-8", null)
                         }
                     },
                     update = { webView ->
-                        if (webView.url != embedUrl) {
-                            webView.loadUrl(embedUrl)
+                        if (webView.tag != embedUrl) {
+                            webView.tag = embedUrl
+                            webView.loadDataWithBaseURL("https://maps.google.com", embedHtml, "text/html", "UTF-8", null)
                         }
                     },
                     modifier = Modifier.fillMaxSize()
@@ -2644,6 +2661,251 @@ fun ProofViewerDialog(
             }
         }
     }
+}
+
+/**
+ * AI Scanned Waste Image Viewer & Verification Dialog for Agents:
+ * Displays user's AI-scanned waste photo(s) with pinch-to-zoom, gallery/Downloads export,
+ * and direct Verify & Accept / Reject controls.
+ */
+@Composable
+fun ScannedWasteImageViewerDialog(
+    images: List<String>,
+    citizenName: String,
+    pickupSummary: String,
+    onDismiss: () -> Unit,
+    onVerifyAndAccept: (() -> Unit)? = null,
+    onReject: (() -> Unit)? = null
+) {
+    val cleanImages = remember(images) { images.filter { it.isNotBlank() }.distinct() }
+    var selectedIdx by remember { mutableIntStateOf(0) }
+    val currentUrl = cleanImages.getOrNull(selectedIdx)
+    var isDownloading by remember { mutableStateOf(false) }
+    var zoomScale by remember(currentUrl) { mutableFloatStateOf(1f) }
+    var panOffset by remember(currentUrl) { mutableStateOf(Offset.Zero) }
+    val ctx = LocalContext.current
+    val dlScope = rememberCoroutineScope()
+
+    val decodedBitmap = remember(currentUrl) {
+        if (currentUrl != null && currentUrl.startsWith("data:image/") && currentUrl.contains("base64,")) {
+            try {
+                val b64 = currentUrl.substringAfter("base64,")
+                val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            } catch (_: Exception) {
+                null
+            }
+        } else null
+    }
+
+    fun downloadCurrentImage() {
+        val target = currentUrl ?: return
+        if (isDownloading) return
+        isDownloading = true
+        dlScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val bytes: ByteArray? = when {
+                    target.startsWith("data:image/") && target.contains("base64,") -> {
+                        android.util.Base64.decode(target.substringAfter("base64,"), android.util.Base64.DEFAULT)
+                    }
+                    target.startsWith("content://") -> {
+                        ctx.contentResolver.openInputStream(android.net.Uri.parse(target))?.use { it.readBytes() }
+                    }
+                    target.startsWith("file://") -> {
+                        java.io.File(android.net.Uri.parse(target).path ?: "").takeIf { it.exists() }?.readBytes()
+                    }
+                    else -> java.net.URL(target).openStream().use { it.readBytes() }
+                }
+                if (bytes != null && bytes.isNotEmpty()) {
+                    val fileName = "EcoVision_WasteScan_${System.currentTimeMillis()}.jpg"
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        val values = android.content.ContentValues().apply {
+                            put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                            put(android.provider.MediaStore.Downloads.MIME_TYPE, "image/jpeg")
+                            put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS + "/EcoVision")
+                        }
+                        val uri = ctx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        if (uri != null) {
+                            ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        }
+                    } else {
+                        val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "EcoVision")
+                        if (!dir.exists()) dir.mkdirs()
+                        java.io.File(dir, fileName).writeBytes(bytes)
+                    }
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        android.widget.Toast.makeText(ctx, "Waste scan saved to Downloads/EcoVision", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                } else {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        android.widget.Toast.makeText(ctx, "No image data available to download", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+            } catch (_: Exception) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    android.widget.Toast.makeText(ctx, "Could not download waste image", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            } finally {
+                isDownloading = false
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("AI Scanned Waste Photo", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    Text("$citizenName • $pickupSummary", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Default.Close, contentDescription = "Close")
+                }
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(250.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color.Black.copy(alpha = 0.85f))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp))
+                        .pointerInput(currentUrl) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val newScale = (zoomScale * zoom).coerceIn(1f, 4f)
+                                zoomScale = newScale
+                                panOffset = if (newScale > 1f) panOffset + pan else Offset.Zero
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    when {
+                        currentUrl == null -> {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(16.dp)) {
+                                Icon(Icons.Default.ImageNotSupported, null, tint = Color.White.copy(alpha = 0.6f), modifier = Modifier.size(40.dp))
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text("No AI scan photo attached to this request.", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, textAlign = TextAlign.Center)
+                            }
+                        }
+                        decodedBitmap != null -> {
+                            androidx.compose.foundation.Image(
+                                bitmap = decodedBitmap,
+                                contentDescription = "Scanned Waste",
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer(scaleX = zoomScale, scaleY = zoomScale, translationX = panOffset.x, translationY = panOffset.y),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+                        else -> {
+                            AsyncImage(
+                                model = currentUrl,
+                                contentDescription = "Scanned Waste",
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer(scaleX = zoomScale, scaleY = zoomScale, translationX = panOffset.x, translationY = panOffset.y),
+                                contentScale = ContentScale.Fit
+                            )
+                        }
+                    }
+
+                    if (currentUrl != null) {
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(8.dp)
+                        ) {
+                            Text(
+                                text = if (zoomScale > 1.05f) "${String.format(java.util.Locale.US, "%.1f", zoomScale)}x" else "Pinch to zoom",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (cleanImages.size > 1) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(cleanImages.size) { idx ->
+                            val selected = idx == selectedIdx
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                border = androidx.compose.foundation.BorderStroke(
+                                    if (selected) 2.dp else 1.dp,
+                                    if (selected) EcoEmerald500 else MaterialTheme.colorScheme.outlineVariant
+                                ),
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .clickable { selectedIdx = idx }
+                            ) {
+                                AsyncImage(
+                                    model = cleanImages[idx],
+                                    contentDescription = "Scan ${idx + 1}",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (currentUrl != null) {
+                    OutlinedButton(
+                        onClick = { downloadCurrentImage() },
+                        enabled = !isDownloading,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isDownloading) "Downloading..." else "Download Waste Photo", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (onVerifyAndAccept != null) {
+                Button(
+                    onClick = onVerifyAndAccept,
+                    colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.Verified, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Verify & Accept", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+        },
+        dismissButton = {
+            if (onReject != null) {
+                Button(
+                    onClick = onReject,
+                    colors = ButtonDefaults.buttonColors(containerColor = CoralRed.copy(alpha = 0.14f)),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.Cancel, null, tint = CoralRed, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Reject", color = CoralRed, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                }
+            }
+        }
+    )
 }
 
 /**

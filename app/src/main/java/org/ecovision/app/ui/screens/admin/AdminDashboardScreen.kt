@@ -1183,8 +1183,19 @@ fun AdminUsersScreen(onBack: () -> Unit) {
     if (userForSubManage != null) {
         val target = userForSubManage!!
         val currentSub = allSubs.firstOrNull { it.subscriberId == target.id }
-        val rolePlans = allPlans.filter { it.targetRole == (if (target.role == "company") "company" else "user") }
-        var pickedPlanId by remember(target.id) { mutableStateOf(currentSub?.planId ?: rolePlans.firstOrNull()?.id ?: "eco_free") }
+        var selectedSubRole by remember(target.id) {
+            mutableStateOf(if (target.role == "company") "company" else "user")
+        }
+        val rolePlans = remember(allPlans, selectedSubRole) {
+            allPlans.filter { it.targetRole == selectedSubRole }
+        }
+        var pickedPlanId by remember(target.id, selectedSubRole) {
+            mutableStateOf(
+                currentSub?.planId?.takeIf { id -> rolePlans.any { it.id == id } }
+                    ?: rolePlans.firstOrNull()?.id
+                    ?: if (selectedSubRole == "company") "buyer_starter" else "eco_free"
+            )
+        }
         AlertDialog(
             onDismissRequest = { userForSubManage = null },
             containerColor = MaterialTheme.colorScheme.surface,
@@ -1192,6 +1203,16 @@ fun AdminUsersScreen(onBack: () -> Unit) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Current: ${currentSub?.planName ?: "Free"} (${currentSub?.status ?: "active"})", fontSize = 12.sp, color = EcoEmerald500)
+                    Text("Select Plan Role (User / Company Only)", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("user" to "User Plans", "company" to "Company Plans").forEach { (roleKey, label) ->
+                            FilterChip(
+                                selected = selectedSubRole == roleKey,
+                                onClick = { selectedSubRole = roleKey },
+                                label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                            )
+                        }
+                    }
                     rolePlans.forEach { pl ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1208,7 +1229,7 @@ fun AdminUsersScreen(onBack: () -> Unit) {
                     colors = ButtonDefaults.buttonColors(containerColor = EcoEmerald600),
                     onClick = {
                         val pl = rolePlans.find { it.id == pickedPlanId }
-                        val roleKey = if (target.role == "company") "company" else "user"
+                        val roleKey = selectedSubRole
                         userForSubManage = null
                         scope.launch {
                             SupabaseClient.activateSubscription(
@@ -1223,7 +1244,7 @@ fun AdminUsersScreen(onBack: () -> Unit) {
                                     isPromotional = true
                                 )
                             )
-                            SessionManager.showPopup("Subscription Updated ✓", "${target.fullName} set to ${pl?.name ?: pickedPlanId}.", PopupType.SUCCESS)
+                            SessionManager.showPopup("Subscription Updated ✓", "${target.fullName} set to ${pl?.name ?: pickedPlanId} (${roleKey.uppercase()}).", PopupType.SUCCESS)
                             refresh(showLoader = false)
                         }
                     }
