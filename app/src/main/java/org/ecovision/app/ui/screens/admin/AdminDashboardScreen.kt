@@ -66,6 +66,12 @@ fun AdminDashboardScreen(
     var cashRedemptions by remember { mutableStateOf<List<CashRedemption>>(emptyList()) }
     var voucherRedemptions by remember { mutableStateOf<List<VoucherRedemption>>(emptyList()) }
     var pendingBulkOrders by remember { mutableStateOf<List<BulkOrder>>(emptyList()) }
+    var allPickups by remember { mutableStateOf<List<PickupRequest>>(emptyList()) }
+    var allOrders by remember { mutableStateOf<List<MarketplaceOrder>>(emptyList()) }
+    var selectedAgentForProfile by remember { mutableStateOf<Profile?>(null) }
+    var selectedAgentDetailsForProfile by remember { mutableStateOf<AgentDetails?>(null) }
+    var monthOffset by remember { mutableIntStateOf(0) }
+    var monthlyRewardCredited by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isRefreshing by remember { mutableStateOf(false) }
 
@@ -87,11 +93,15 @@ fun AdminDashboardScreen(
                 val cDef = async { SupabaseClient.getCashRedemptions() }
                 val vrDef = async { SupabaseClient.getVoucherRedemptions() }
                 val boDef = async { SupabaseClient.getAllBulkOrders() }
+                val pkDef = async { SupabaseClient.getAllPickupsForAdmin() }
+                val moDef = async { SupabaseClient.getAllMarketplaceOrders() }
                 profiles = pDef.await()
                 vouchers = vDef.await()
                 cashRedemptions = cDef.await()
                 voucherRedemptions = vrDef.await()
                 pendingBulkOrders = boDef.await().filter { it.status == "pending_admin" }
+                allPickups = pkDef.await()
+                allOrders = moDef.await()
             }
             isRefreshing = false
         }
@@ -339,6 +349,157 @@ fun AdminDashboardScreen(
                             .clip(RoundedCornerShape(2.dp)),
                         color = EcoEmerald500
                     )
+                }
+            }
+
+            // Monthly Agent Leaderboard & Agent Profile Viewer (+1,000 Coins Month-End Auto-Reward)
+            item {
+                val monthCal = remember(monthOffset) {
+                    java.util.Calendar.getInstance().apply { add(java.util.Calendar.MONTH, monthOffset) }
+                }
+                val selectedMonthKey = remember(monthOffset) {
+                    java.text.SimpleDateFormat("yyyy-MM", java.util.Locale.US).format(monthCal.time)
+                }
+                val selectedMonthLabel = remember(monthOffset) {
+                    java.text.SimpleDateFormat("MMMM yyyy", java.util.Locale.US).format(monthCal.time)
+                }
+                val nowCal = remember { java.util.Calendar.getInstance() }
+                val isMonthEndOrPast = monthOffset < 0 ||
+                    nowCal.get(java.util.Calendar.DAY_OF_MONTH) == nowCal.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
+
+                val agentProfiles = profiles.filter { it.role == "agent" }
+                val rankedAgents = remember(agentProfiles, allPickups, allOrders, selectedMonthKey) {
+                    agentProfiles.map { ag ->
+                        val pickupCount = allPickups.count { p ->
+                            p.agentId == ag.id &&
+                                p.status in listOf("agent_assigned", "on_the_way", "in_transit", "at_doorstep", "spot_weighed", "completed") &&
+                                (p.assignedAt?.startsWith(selectedMonthKey) == true ||
+                                    p.completedAt?.startsWith(selectedMonthKey) == true ||
+                                    p.createdAt?.startsWith(selectedMonthKey) == true)
+                        }
+                        val deliveryCount = allOrders.count { o ->
+                            o.assignedAgentId == ag.id &&
+                                o.status !in listOf("cancelled", "pending") &&
+                                o.createdAt?.startsWith(selectedMonthKey) == true
+                        }
+                        Triple(ag, pickupCount, deliveryCount)
+                    }.sortedByDescending { it.second + it.third }
+                }
+                val topAgent = rankedAgents.firstOrNull()
+
+                LaunchedEffect(selectedMonthKey, topAgent?.first?.id, isMonthEndOrPast, rankedAgents.size) {
+                    monthlyRewardCredited = SupabaseClient.isMonthlyAgentRewardCredited(selectedMonthKey)
+                    if (!monthlyRewardCredited && isMonthEndOrPast && topAgent != null && (topAgent.second + topAgent.third) > 0) {
+                        val awarded = SupabaseClient.awardMonthlyTopAgentIfEligible(
+                            monthKey = selectedMonthKey,
+                            topAgentId = topAgent.first.id,
+                            topAgentName = topAgent.first.fullName,
+                            totalAccepted = topAgent.second + topAgent.third
+                        )
+                        if (awarded) {
+                            monthlyRewardCredited = true
+                            SessionManager.showPopup(
+                                "Month-End 1,000 Coins Awarded ✓",
+                                "${topAgent.first.fullName} led $selectedMonthLabel with ${topAgent.second + topAgent.third} pickups/deliveries and received 1,000 Coins!",
+                                PopupType.SUCCESS
+                            )
+                        }
+                    }
+                }
+
+                GlassCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Monthly Agent Leaderboard", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
+                            Text("$selectedMonthLabel • Top agent gets 1,000 Coins at month end", fontSize = 11.sp, color = LeafCoinGold)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedButton(
+                                onClick = { monthOffset -= 1 },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) { Text("Prev", fontSize = 11.sp) }
+                            if (monthOffset < 0) {
+                                OutlinedButton(
+                                    onClick = { monthOffset += 1 },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier.height(32.dp)
+                                ) { Text("Next", fontSize = 11.sp) }
+                            }
+                        }
+                    }
+
+                    if (monthlyRewardCredited && topAgent != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        StatusBadge(text = "1,000 COINS CREDITED TO ${topAgent.first.fullName.uppercase()} ✓", color = EcoEmerald500)
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    if (rankedAgents.isEmpty()) {
+                        Text("No agent accounts registered yet.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            rankedAgents.forEachIndexed { idx, (ag, pCount, dCount) ->
+                                val total = pCount + dCount
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = androidx.compose.foundation.BorderStroke(
+                                        1.dp,
+                                        if (idx == 0 && total > 0) LeafCoinGold.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            selectedAgentForProfile = ag
+                                            scope.launch {
+                                                selectedAgentDetailsForProfile = SupabaseClient.getAgentDetails(ag.id, forceRefresh = true)
+                                            }
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Surface(
+                                                color = if (idx == 0) LeafCoinGold else EcoEmerald600.copy(alpha = 0.16f),
+                                                shape = CircleShape,
+                                                modifier = Modifier.size(28.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Text(
+                                                        text = "#${idx + 1}",
+                                                        fontSize = 11.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = if (idx == 0) Color.Black else EcoEmerald500
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column {
+                                                Text(ag.fullName, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                                                Text(
+                                                    text = "${ag.district ?: "Local"} • ${ag.leafCoins} Coins • $pCount Pickups + $dCount Deliveries",
+                                                    fontSize = 10.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        Column(horizontalAlignment = Alignment.End) {
+                                            Text("$total", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = EcoEmerald500)
+                                            Text("View Profile", fontSize = 10.sp, color = TechBlue, fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -764,6 +925,34 @@ fun AdminDashboardScreen(
             dismissButton = {
                 TextButton(onClick = { showRejectKycDialog = false }) {
                     Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+
+    if (selectedAgentForProfile != null) {
+        val ag = selectedAgentForProfile!!
+        val det = selectedAgentDetailsForProfile
+        val totalPickups = allPickups.count { it.agentId == ag.id }
+        val totalDeliveries = allOrders.count { it.assignedAgentId == ag.id }
+        AlertDialog(
+            onDismissRequest = { selectedAgentForProfile = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = { Text("Agent Profile: ${ag.fullName}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Mobile: ${ag.mobile}", fontSize = 12.sp)
+                    Text("District: ${ag.district ?: "Malappuram"}", fontSize = 12.sp)
+                    Text("KYC Status: ${ag.kycStatus.uppercase()}", fontSize = 12.sp, color = if (ag.kycStatus == "verified") EcoEmerald500 else LeafCoinGold, fontWeight = FontWeight.Bold)
+                    Text("Vehicle: ${det?.vehicleNumber ?: "Pending"}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Rating: ★ ${String.format(java.util.Locale.US, "%.1f", det?.averageRating ?: 5.0)}", fontSize = 12.sp)
+                    Text("Eco Coins Balance: ${ag.leafCoins} Coins", fontSize = 12.sp, color = LeafCoinGold, fontWeight = FontWeight.Bold)
+                    Text("Total Pickups: $totalPickups • Total Deliveries: $totalDeliveries", fontSize = 12.sp, color = EcoEmerald500, fontWeight = FontWeight.Bold)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { selectedAgentForProfile = null }) {
+                    Text("Close", fontWeight = FontWeight.Bold)
                 }
             }
         )

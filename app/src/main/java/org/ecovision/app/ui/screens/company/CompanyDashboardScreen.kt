@@ -486,7 +486,7 @@ fun CompanyDashboardScreen(
                         fontSize = 12.sp
                     )
                     Text(
-                        text = "Order goes to Admin for acceptance; godown stock decreases upon Admin approval.",
+                        text = "Godown stock decreases immediately when your order is sent to Admin for dispatch approval.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 11.sp
                     )

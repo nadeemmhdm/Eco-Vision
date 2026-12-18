@@ -608,7 +608,8 @@ fun MainAppHost(themeMode: ThemeMode = ThemeMode.SYSTEM) {
                         }
                         AgentDashboardScreen(
                             onNavigateToPickups = { navController.navigate(Screen.AgentPickups.route) },
-                            onNavigateToHistory = { navController.navigate(Screen.AgentHistory.route) }
+                            onNavigateToHistory = { navController.navigate(Screen.AgentHistory.route) },
+                            onNavigateToWallet = { navController.navigate(Screen.LeafCoins.route) }
                         )
                     }
                     composable(Screen.AgentPickups.route) {

@@ -1179,7 +1179,12 @@ fun UserHomeScreen(
             val activeSubState by SessionManager.activeSubscription.collectAsState()
             val hasPlus = SessionManager.hasFeature("advanced_analytics")
             val hasFamily = SessionManager.hasFeature("family_profiles")
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 if (!hasPlus) {
                     org.ecovision.app.ui.screens.subscription.LockedFeatureGateCard(
                         featureTitle = "Eco Plus Analytics, Impact Reports & Extra Coin Multiplier",
@@ -1204,6 +1209,7 @@ fun UserHomeScreen(
                         org.ecovision.app.ui.screens.subscription.LockedFeatureGateCard(
                             featureTitle = "Multiple Household Profiles & Family Recycling Dashboard",
                             requiredPlanName = "Eco Family (₹99/mo)",
+                            subtitleText = "Upgrade to Eco Family (₹99/mo) to unlock",
                             onUpgradeClick = onNavigateToSubscriptions
                         )
                     }

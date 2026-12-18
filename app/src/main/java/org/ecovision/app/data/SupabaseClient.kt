@@ -1428,6 +1428,14 @@ object SupabaseClient {
                 }.ensureOk("completePickupAndPayCash.profileCoins")
                 upsertLocalProfile(userProf.copy(leafCoins = updatedCoins))
             }
+
+            // 4. Award +20 Coins to Pickup Agent for completing doorstep pickup
+            awardLeafCoins(
+                userId = agentId,
+                coins = 20,
+                type = "agent_pickup_reward",
+                description = "Agent reward for completing pickup (${actualWeight} kg)"
+            )
             true
         } catch (e: Exception) {
             Log.w("SupabaseClient", "completePickupAndPayCash exception: ${e.message}")
@@ -1518,16 +1526,7 @@ object SupabaseClient {
     }
 
     suspend fun getCompanyBulkOrders(companyId: String): List<BulkOrder> {
-        return try {
-            val list = httpClient.get("$REST_URL/bulk_orders") {
-                supabaseHeaders()
-                parameter("company_id", "eq.$companyId")
-                parameter("order", "created_at.desc")
-            }.body<List<BulkOrder>>()
-            (inMemoryBulkOrders.filter { it.companyId == companyId } + list).distinctBy { it.id }
-        } catch (e: Exception) {
-            inMemoryBulkOrders.filter { it.companyId == companyId }
-        }
+        return getAllBulkOrders().filter { it.companyId == companyId }
     }
 
     // --- Upcycled P2P Marketplace ---
@@ -2908,6 +2907,16 @@ object SupabaseClient {
             )
         }
 
+        val deliveringAgentId = updatedOrder?.assignedAgentId ?: agentProfile?.id
+        if (newStatus == "delivered" && !deliveringAgentId.isNullOrBlank()) {
+            awardLeafCoins(
+                userId = deliveringAgentId,
+                coins = 15,
+                type = "agent_delivery_reward",
+                description = "Agent reward for delivering order #${orderId.take(6)}"
+            )
+        }
+
         return try {
             httpClient.patch("$REST_URL/marketplace_orders") {
                 supabaseHeaders()
@@ -2959,6 +2968,16 @@ object SupabaseClient {
                 status = newStatus,
                 userId = updatedOrder.userId,
                 agentId = updatedOrder.assignedAgentId
+            )
+        }
+
+        val deliveringAgentId = updatedOrder?.assignedAgentId ?: agentProfile?.id
+        if (newStatus == "delivered" && !deliveringAgentId.isNullOrBlank()) {
+            awardLeafCoins(
+                userId = deliveringAgentId,
+                coins = 15,
+                type = "agent_delivery_reward",
+                description = "Agent reward for delivering order #${orderId.take(6)}"
             )
         }
 
@@ -3875,6 +3894,37 @@ object SupabaseClient {
         }
     }
 
+    private suspend fun deductGodownInventory(categoryId: String, requestedKg: Double) {
+        var remainingToDeduct = requestedKg
+        if (remainingToDeduct <= 0.0) return
+        try {
+            val resp = httpClient.get("$REST_URL/godown_inventory") {
+                supabaseHeaders()
+                parameter("category_id", "eq.$categoryId")
+                parameter("status", "eq.godown_accepted")
+                parameter("order", "created_at.asc")
+            }
+            val stockRows = if (resp.ensureOk("deductGodownInventory.get")) resp.body<List<GodownInventoryItem>>() else emptyList()
+            for (row in stockRows) {
+                if (remainingToDeduct <= 0.0) break
+                val deducted = minOf(row.verifiedWeightKg, remainingToDeduct)
+                val newWeight = (row.verifiedWeightKg - deducted).coerceAtLeast(0.0)
+                remainingToDeduct = (remainingToDeduct - deducted).coerceAtLeast(0.0)
+                val newStatus = if (newWeight <= 0.01) "sold" else "godown_accepted"
+                httpClient.patch("$REST_URL/godown_inventory") {
+                    supabaseHeaders()
+                    parameter("id", "eq.${row.id}")
+                    contentType(ContentType.Application.Json)
+                    setBody(buildJsonObject {
+                        put("verified_weight_kg", newWeight)
+                        put("status", newStatus)
+                    })
+                }
+            }
+            getVerifiedGodownFeed()
+        } catch (_: Exception) {}
+    }
+
     suspend fun placePartialBulkOrder(
         companyId: String,
         categoryId: String,
@@ -3895,7 +3945,10 @@ object SupabaseClient {
             esgCarbonOffsetKg = Math.round(requestedKg * 1.85 * 10.0) / 10.0,
             createdAt = nowStr
         )
+        inMemoryBulkOrders.removeAll { it.id == order.id }
+        inMemoryBulkOrders.add(0, order)
         val cached = getAllBulkOrders().toMutableList()
+        cached.removeAll { it.id == order.id }
         cached.add(0, order)
         try { cachePrefs.edit().putString("cached_bulk_orders", cacheJson.encodeToString(cached)).apply() } catch (_: Exception) {}
         upsertBridgeRow(
@@ -3912,6 +3965,7 @@ object SupabaseClient {
                 setBody(order)
             }
         } catch (_: Exception) {}
+        deductGodownInventory(categoryId, requestedKg)
         return order
     }
 
@@ -3959,33 +4013,62 @@ object SupabaseClient {
                 setBody(buildJsonObject { put("status", "accepted") })
             }
         } catch (_: Exception) {}
-
-        // Decrease godown inventory for matching category
-        var remainingToDeduct = order.totalWeightKg
-        try {
-            val resp = httpClient.get("$REST_URL/godown_inventory") {
-                supabaseHeaders()
-                parameter("category_id", "eq.${order.categoryId}")
-                parameter("status", "eq.godown_accepted")
-            }
-            val stockRows = if (resp.ensureOk("adminAcceptBulkOrder.godown")) resp.body<List<GodownInventoryItem>>() else emptyList()
-            for (row in stockRows) {
-                if (remainingToDeduct <= 0.0) break
-                val newWeight = (row.verifiedWeightKg - remainingToDeduct).coerceAtLeast(0.0)
-                remainingToDeduct = (remainingToDeduct - row.verifiedWeightKg).coerceAtLeast(0.0)
-                val newStatus = if (newWeight <= 0.01) "sold" else "godown_accepted"
-                httpClient.patch("$REST_URL/godown_inventory") {
-                    supabaseHeaders()
-                    parameter("id", "eq.${row.id}")
-                    contentType(ContentType.Application.Json)
-                    setBody(buildJsonObject {
-                        put("verified_weight_kg", newWeight)
-                        put("status", newStatus)
-                    })
-                }
-            }
-        } catch (_: Exception) {}
         return true
+    }
+
+    // --- Admin Agent Leaderboard & Month-End 1000-Coin Auto-Reward ---
+    suspend fun getAllPickupsForAdmin(): List<PickupRequest> {
+        val remote = try {
+            val resp = httpClient.get("$REST_URL/pickup_requests") {
+                supabaseHeaders()
+                parameter("order", "created_at.desc")
+            }
+            if (resp.ensureOk("getAllPickupsForAdmin")) resp.body<List<PickupRequest>>() else emptyList()
+        } catch (_: Exception) { emptyList() }
+        val cached = loadPickupRequestsCache()
+        return mergePickupsById((inMemoryPickupRequests + cached + remote).map { normalizePickupRequest(it) })
+    }
+
+    suspend fun isMonthlyAgentRewardCredited(monthKey: String): Boolean {
+        val rows = fetchBridgeRows("__sys_agent_monthly_award__")
+        return rows.any { row ->
+            row.reason == "__sys_agent_monthly_award__" && row.details.contains("\"month\":\"$monthKey\"")
+        }
+    }
+
+    suspend fun awardMonthlyTopAgentIfEligible(
+        monthKey: String,
+        topAgentId: String,
+        topAgentName: String,
+        totalAccepted: Int
+    ): Boolean {
+        if (topAgentId.isBlank() || totalAccepted <= 0) return false
+        if (isMonthlyAgentRewardCredited(monthKey)) return false
+
+        val payload = buildJsonObject {
+            put("month", monthKey)
+            put("agent_id", topAgentId)
+            put("agent_name", topAgentName)
+            put("total_accepted", totalAccepted)
+            put("coins", 1000)
+        }.toString()
+
+        val locked = upsertBridgeRow(
+            id = UUID.nameUUIDFromBytes("monthly_award_$monthKey".toByteArray()).toString(),
+            reasonTag = "__sys_agent_monthly_award__",
+            detailsJson = payload,
+            status = "awarded",
+            agentId = topAgentId
+        )
+        if (locked) {
+            awardLeafCoins(
+                userId = topAgentId,
+                coins = 1000,
+                type = "monthly_leaderboard_reward",
+                description = "Month-End #1 Agent Leaderboard Bonus ($monthKey • $totalAccepted pickups/deliveries)"
+            )
+        }
+        return locked
     }
 
     // --- Live Agent GPS Tracking ---

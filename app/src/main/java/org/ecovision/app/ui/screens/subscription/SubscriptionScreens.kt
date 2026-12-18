@@ -717,7 +717,8 @@ fun LockedFeatureGateCard(
     featureTitle: String,
     requiredPlanName: String,
     onUpgradeClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    subtitleText: String? = null
 ) {
     GlassCard(modifier = modifier, borderColor = LeafCoinGold.copy(alpha = 0.5f)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -725,7 +726,7 @@ fun LockedFeatureGateCard(
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(featureTitle, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
-                Text("Locked on Free Plan • Unlock with $requiredPlanName", fontSize = 11.sp, color = LeafCoinGold)
+                Text(subtitleText ?: "Locked on Free Plan • Unlock with $requiredPlanName", fontSize = 11.sp, color = LeafCoinGold)
             }
             TextButton(onClick = onUpgradeClick) {
                 Text("Upgrade", fontWeight = FontWeight.Bold)

@@ -38,7 +38,8 @@ import org.ecovision.app.ui.components.*
 @Composable
 fun AgentDashboardScreen(
     onNavigateToPickups: () -> Unit = {},
-    onNavigateToHistory: () -> Unit = {}
+    onNavigateToHistory: () -> Unit = {},
+    onNavigateToWallet: () -> Unit = {}
 ) {
     val profile by SessionManager.currentProfile.collectAsState()
     val agentDetails by SessionManager.agentDetails.collectAsState()
@@ -257,6 +258,45 @@ fun AgentDashboardScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 11.sp
                         )
+                    }
+                }
+            }
+
+            item {
+                LiquidGlassCard(highlightColor = LeafCoinGold) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            EcoCoinIcon(size = 36.dp)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "${profile?.leafCoins ?: 0} Coins Earned",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = LeafCoinGold,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "+20 Coins per Pickup • +15 Coins per Delivery",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = onNavigateToWallet,
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = LeafCoinGold),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.AccountBalanceWallet, null, tint = Color.Black, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Agent Wallet • Redeem Cash & Vouchers", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp, maxLines = 1, softWrap = false)
                     }
                 }
             }
