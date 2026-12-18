@@ -1361,14 +1361,19 @@ object SupabaseClient {
             }
             reqResp.ensureOk("completePickupAndPayCash.pickup")
 
-            // 2. Add to Godown Inventory (Pending Acceptance)
+            // 2. Add to Godown Inventory (Available in Godown & Company Marketplace immediately after agent collection)
+            val resolvedCategoryId = inMemoryVirtualBinItems
+                .firstOrNull { it.userId == request.userId && (request.binItemIds.isEmpty() || it.id in request.binItemIds) }
+                ?.categoryId ?: "pet_plastic"
             val godownItem = GodownInventoryItem(
                 id = UUID.randomUUID().toString(),
                 pickupRequestId = request.id,
                 agentId = agentId,
-                categoryId = "pet_plastic",
+                categoryId = resolvedCategoryId,
                 verifiedWeightKg = actualWeight,
-                status = "pending_acceptance"
+                status = "godown_accepted",
+                acceptedAt = nowIso,
+                createdAt = nowIso
             )
             httpClient.post("$REST_URL/godown_inventory") {
                 supabaseHeaders()
@@ -1386,7 +1391,8 @@ object SupabaseClient {
                     userId = request.userId,
                     amount = coinsEarned,
                     type = "waste_recycled",
-                    description = "Verified sale of $actualWeight kg recyclables"
+                    description = "Verified sale of $actualWeight kg recyclables",
+                    createdAt = nowIso
                 ))
             }.ensureOk("completePickupAndPayCash.coinsTx")
 
@@ -1444,7 +1450,7 @@ object SupabaseClient {
                 supabaseHeaders()
                 parameter("status", "eq.godown_accepted")
                 parameter("order", "created_at.desc")
-            }.body<List<GodownInventoryItem>>()
+            }.body<List<GodownInventoryItem>>().filter { it.verifiedWeightKg > 0.01 }
             try {
                 cachePrefs.edit().putString("cached_godown_feed", cacheJson.encodeToString(list)).apply()
             } catch (_: Exception) {}
@@ -3931,14 +3937,14 @@ object SupabaseClient {
             val resp = httpClient.get("$REST_URL/godown_inventory") {
                 supabaseHeaders()
                 parameter("category_id", "eq.${order.categoryId}")
-                parameter("status", "eq.in_stock")
+                parameter("status", "eq.godown_accepted")
             }
             val stockRows = if (resp.ensureOk("adminAcceptBulkOrder.godown")) resp.body<List<GodownInventoryItem>>() else emptyList()
             for (row in stockRows) {
                 if (remainingToDeduct <= 0.0) break
                 val newWeight = (row.verifiedWeightKg - remainingToDeduct).coerceAtLeast(0.0)
                 remainingToDeduct = (remainingToDeduct - row.verifiedWeightKg).coerceAtLeast(0.0)
-                val newStatus = if (newWeight <= 0.01) "sold" else "in_stock"
+                val newStatus = if (newWeight <= 0.01) "sold" else "godown_accepted"
                 httpClient.patch("$REST_URL/godown_inventory") {
                     supabaseHeaders()
                     parameter("id", "eq.${row.id}")
