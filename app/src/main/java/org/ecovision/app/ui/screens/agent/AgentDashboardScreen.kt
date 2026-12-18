@@ -766,7 +766,8 @@ fun AgentPickupsScreen(onBack: () -> Unit) {
                         Spacer(modifier = Modifier.height(8.dp))
                         // Uiverse.io Pickup Progress Stepper (Assigned -> On the Way -> At Doorstep)
                         val progressKeys = listOf("agent_assigned", "on_the_way", "at_doorstep")
-                        val activeStepIdx = progressKeys.indexOf(req.status).let { if (it == -1) 0 else it }
+                        val normalizedStatus = if (req.status == "in_transit") "on_the_way" else req.status
+                        val activeStepIdx = progressKeys.indexOf(normalizedStatus).let { if (it == -1) 0 else it }
                         val stepperItems = listOf(
                             UiverseStepItem(
                                 title = "Pickup Assigned",

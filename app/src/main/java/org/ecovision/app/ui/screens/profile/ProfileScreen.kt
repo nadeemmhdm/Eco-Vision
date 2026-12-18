@@ -719,12 +719,17 @@ fun ProfileScreen(
                             onClick = {
                                 scope.launch {
                                     isSubmittingVehicleChange = true
+                                    val uploadedVehiclePhoto = newVehiclePhotoUri?.let { raw ->
+                                        if (raw.startsWith("content://") || raw.startsWith("file://")) {
+                                            SupabaseClient.uploadProofImage(context, raw, folder = "vehicles") ?: raw
+                                        } else raw
+                                    } ?: "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?w=400"
                                     val req = VehicleChangeRequest(
                                         id = java.util.UUID.randomUUID().toString(),
                                         agentId = profile!!.id,
                                         oldVehicleNumber = agentDetails?.vehicleNumber ?: "KL-07-AB-1234",
                                         newVehicleNumber = newVehicleNumberInput,
-                                        vehiclePhotoUrl = newVehiclePhotoUri ?: "https://images.unsplash.com/photo-1549317661-bd32c8ce0db2?w=400"
+                                        vehiclePhotoUrl = uploadedVehiclePhoto
                                     )
                                     SupabaseClient.submitVehicleChangeRequest(req)
                                     val msg = "Vehicle update submitted to Admin! Photo will be auto-deleted upon approval."

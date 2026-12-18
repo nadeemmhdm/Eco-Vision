@@ -305,6 +305,7 @@ object SessionManager {
                         if (prev != null && prev.status != p.status) {
                             val label = when (p.status) {
                                 "agent_assigned" -> "Accepted by ${p.agent?.fullName ?: "District Agent"}!"
+                                "on_the_way", "in_transit" -> "Agent ${p.agent?.fullName ?: ""} is on the way to your location!"
                                 "at_doorstep" -> "Agent ${p.agent?.fullName ?: ""} has arrived at your doorstep!"
                                 "spot_weighed" -> "Waste weighed! Review final payout amount."
                                 "completed" -> "Pickup completed & Coins credited!"

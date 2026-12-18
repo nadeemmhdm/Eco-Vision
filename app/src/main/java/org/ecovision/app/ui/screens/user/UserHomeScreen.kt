@@ -818,7 +818,7 @@ fun UserHomeScreen(
                     val currentStep = when (pickup.status) {
                         "requested" -> 1
                         "agent_assigned" -> 2
-                        "on_the_way" -> 3
+                        "on_the_way", "in_transit" -> 3
                         "at_doorstep", "spot_weighed" -> 4
                         else -> if (hasAssignedAgent) 2 else 1
                     }

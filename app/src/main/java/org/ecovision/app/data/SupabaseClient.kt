@@ -836,7 +836,15 @@ object SupabaseClient {
         val mergedAgentId = normalized.agentId ?: cachedFallback?.agentId?.takeUnless { isPlaceholderAgentId(it) || normalized.status.equals("requested", ignoreCase = true) }
         val userProf = normalized.user ?: cachedFallback?.user ?: findProfileById(normalized.userId)
         val agentProf = normalized.agent ?: cachedFallback?.agent ?: mergedAgentId?.let { findProfileById(it) }
-        val agentDet = normalized.agentDetails ?: cachedFallback?.agentDetails ?: mergedAgentId?.let { getAgentDetails(it) }
+        val cachedAgentDet = normalized.agentDetails ?: cachedFallback?.agentDetails
+        val freshAgentDet = mergedAgentId?.let {
+            getAgentDetails(it, forceRefresh = cachedAgentDet == null || cachedAgentDet.vehicleNumber == "PENDING_KYC")
+        }
+        val agentDet = when {
+            freshAgentDet != null && freshAgentDet.vehicleNumber != "PENDING_KYC" -> freshAgentDet
+            cachedAgentDet != null && cachedAgentDet.vehicleNumber != "PENDING_KYC" -> cachedAgentDet
+            else -> freshAgentDet ?: cachedAgentDet
+        }
         val resolvedDistrict = normalized.district
             ?: cachedFallback?.district
             ?: userProf?.district
@@ -856,7 +864,7 @@ object SupabaseClient {
     private fun pickupStatusRank(status: String): Int = when (status.lowercase()) {
         "requested" -> 0
         "agent_assigned" -> 1
-        "in_transit" -> 2
+        "on_the_way", "in_transit" -> 2
         "at_doorstep" -> 3
         "spot_weighed" -> 4
         "completed" -> 5
@@ -1187,7 +1195,20 @@ object SupabaseClient {
                     put("status", newStatus)
                 })
             }
-            resp.ensureOk("updatePickupProgress.$newStatus")
+            val ok = resp.ensureOk("updatePickupProgress.$newStatus")
+            if (!ok && newStatus == "on_the_way") {
+                val fallbackResp = httpClient.patch("$REST_URL/pickup_requests") {
+                    supabaseHeaders()
+                    parameter("id", "eq.$requestId")
+                    contentType(ContentType.Application.Json)
+                    setBody(buildJsonObject {
+                        put("status", "in_transit")
+                    })
+                }
+                fallbackResp.ensureOk("updatePickupProgress.in_transit")
+            } else {
+                ok
+            }
         } catch (e: Exception) {
             idx != -1
         }
@@ -3162,11 +3183,11 @@ object SupabaseClient {
     ): Boolean {
         val nowIso = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date())
         val idx = inMemoryVehicleChangeRequests.indexOfFirst { it.id == id }
+        val approvedPhotoUrl = if (idx != -1) inMemoryVehicleChangeRequests[idx].vehiclePhotoUrl else null
         if (idx != -1) {
             inMemoryVehicleChangeRequests[idx] = inMemoryVehicleChangeRequests[idx].copy(
                 status = status,
                 rejectionReason = reason,
-                vehiclePhotoUrl = if (status == "approved") null else inMemoryVehicleChangeRequests[idx].vehiclePhotoUrl,
                 reviewedAt = nowIso
             )
         }
@@ -3175,9 +3196,18 @@ object SupabaseClient {
             if (agentIdx != -1) {
                 inMemoryAgentDetails[agentIdx] = inMemoryAgentDetails[agentIdx].copy(
                     vehicleNumber = newVehicleNumber,
-                    vehiclePhotoUrl = null
+                    vehiclePhotoUrl = approvedPhotoUrl ?: inMemoryAgentDetails[agentIdx].vehiclePhotoUrl
+                )
+            } else {
+                inMemoryAgentDetails.add(
+                    AgentDetails(
+                        agentId = agentId,
+                        vehicleNumber = newVehicleNumber,
+                        vehiclePhotoUrl = approvedPhotoUrl
+                    )
                 )
             }
+            saveAgentDetailsCache()
         }
         return try {
             val resp = httpClient.patch("$REST_URL/vehicle_change_requests") {
@@ -3187,9 +3217,6 @@ object SupabaseClient {
                 setBody(buildJsonObject {
                     put("status", status)
                     put("rejection_reason", reason)
-                    if (status == "approved") {
-                        put("vehicle_photo_url", JsonNull)
-                    }
                     put("reviewed_at", nowIso)
                 })
             }
@@ -3201,7 +3228,9 @@ object SupabaseClient {
                     contentType(ContentType.Application.Json)
                     setBody(buildJsonObject {
                         put("vehicle_number", newVehicleNumber)
-                        put("vehicle_photo_url", JsonNull)
+                        if (!approvedPhotoUrl.isNullOrBlank()) {
+                            put("vehicle_photo_url", approvedPhotoUrl)
+                        }
                     })
                 }
                 agentResp.ensureOk("reviewVehicleChangeRequest.agentDetails")
