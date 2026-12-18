@@ -1423,6 +1423,7 @@ fun AddEditUpcycleProductScreen(
     var existingProduct by remember { mutableStateOf<MarketplaceProduct?>(null) }
     var isLoading by remember { mutableStateOf(isEditMode) }
     var isSaving by remember { mutableStateOf(false) }
+    var isUploadingImage by remember { mutableStateOf(false) }
 
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
@@ -1444,8 +1445,15 @@ fun AddEditUpcycleProductScreen(
         contract = ActivityResultContracts.GetMultipleContents()
     ) { uris: List<Uri> ->
         val remaining = 4 - images.size
-        if (remaining > 0) {
-            images = (images + uris.take(remaining).map { it.toString() }).distinct().take(4)
+        if (remaining > 0 && uris.isNotEmpty()) {
+            scope.launch {
+                isUploadingImage = true
+                val uploaded = uris.take(remaining).map { uri ->
+                    SupabaseClient.uploadProofImage(context, uri.toString(), folder = "marketplace") ?: uri.toString()
+                }
+                images = (images + uploaded).distinct().take(4)
+                isUploadingImage = false
+            }
         }
     }
 
@@ -1453,13 +1461,14 @@ fun AddEditUpcycleProductScreen(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap: Bitmap? ->
         if (bitmap != null && images.size < 4) {
-            try {
-                val file = File(context.cacheDir, "craft_${System.currentTimeMillis()}.jpg")
-                file.outputStream().use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+            scope.launch {
+                isUploadingImage = true
+                val uploaded = SupabaseClient.uploadBitmapImage(bitmap, folder = "marketplace")
+                if (!uploaded.isNullOrBlank()) {
+                    images = (images + uploaded).distinct().take(4)
                 }
-                images = (images + Uri.fromFile(file).toString()).take(4)
-            } catch (_: Exception) {}
+                isUploadingImage = false
+            }
         }
     }
 
@@ -1550,6 +1559,29 @@ fun AddEditUpcycleProductScreen(
                             Icon(Icons.Default.AddPhotoAlternate, null, tint = LeafCoinGold, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("+ Preset", fontSize = 12.sp, color = LeafCoinGold)
+                        }
+                    }
+
+                    if (isUploadingImage) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            CircularProgressIndicator(
+                                color = EcoEmerald500,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Uploading image...", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = EcoEmerald500)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                LinearProgressIndicator(
+                                    color = EcoEmerald500,
+                                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp))
+                                )
+                            }
                         }
                     }
 

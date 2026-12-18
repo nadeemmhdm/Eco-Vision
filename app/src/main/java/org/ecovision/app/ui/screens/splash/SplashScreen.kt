@@ -67,24 +67,6 @@ fun SplashScreen(
         ),
         label = "pulseScale"
     )
-    val ringWave1 by infiniteTransition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1.45f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ringWave1"
-    )
-    val ringWave2 by infiniteTransition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1.45f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2200, delayMillis = 1100, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "ringWave2"
-    )
     val floatOffset by infiniteTransition.animateFloat(
         initialValue = -4f,
         targetValue = 4f,
@@ -138,28 +120,6 @@ fun SplashScreen(
             ),
         contentAlignment = Alignment.Center
     ) {
-        // Ambient motion graphics expanding eco radar rings
-        Canvas(
-            modifier = Modifier
-                .size(280.dp)
-                .alpha(contentAlpha)
-        ) {
-            val maxR = size.minDimension / 2f
-            val alpha1 = ((1.45f - ringWave1) / 0.9f).coerceIn(0f, 1f) * 0.35f
-            val alpha2 = ((1.45f - ringWave2) / 0.9f).coerceIn(0f, 1f) * 0.30f
-
-            drawCircle(
-                color = EcoEmerald400.copy(alpha = alpha1),
-                radius = maxR * ringWave1 * 0.72f,
-                style = Stroke(width = 2.5.dp.toPx())
-            )
-            drawCircle(
-                color = LeafCoinGold.copy(alpha = alpha2),
-                radius = maxR * ringWave2 * 0.72f,
-                style = Stroke(width = 2.dp.toPx())
-            )
-        }
-
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,

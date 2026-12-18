@@ -264,15 +264,20 @@ object SupabaseClient {
         return withContext(Dispatchers.IO) {
             try {
                 val uri = android.net.Uri.parse(uriString)
-                val bytes = context.contentResolver.openInputStream(uri)?.use { stream ->
+                val inputStream = if (uri.scheme == "file") {
+                    java.io.File(uri.path ?: "").takeIf { it.exists() }?.inputStream()
+                } else {
+                    context.contentResolver.openInputStream(uri)
+                }
+                val bytes = inputStream?.use { stream ->
                     val original = android.graphics.BitmapFactory.decodeStream(stream) ?: return@withContext null
-                    val maxDim = 800
+                    val maxDim = 640
                     val scale = minOf(1f, maxDim.toFloat() / maxOf(original.width, original.height).coerceAtLeast(1))
                     val targetW = (original.width * scale).toInt().coerceAtLeast(1)
                     val targetH = (original.height * scale).toInt().coerceAtLeast(1)
                     val scaled = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(original, targetW, targetH, true) else original
                     java.io.ByteArrayOutputStream().use { out ->
-                        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 72, out)
+                        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 68, out)
                         out.toByteArray()
                     }
                 } ?: return@withContext null
@@ -282,6 +287,7 @@ object SupabaseClient {
                 val uploadedOk = try {
                     val resp = httpClient.post(storageUrl) {
                         supabaseHeaders()
+                        header("x-upsert", "true")
                         contentType(ContentType.Image.JPEG)
                         setBody(bytes)
                     }
@@ -305,13 +311,13 @@ object SupabaseClient {
     suspend fun uploadBitmapImage(bitmap: android.graphics.Bitmap, folder: String = "vouchers"): String? {
         return withContext(Dispatchers.IO) {
             try {
-                val maxDim = 800
+                val maxDim = 640
                 val scale = minOf(1f, maxDim.toFloat() / maxOf(bitmap.width, bitmap.height).coerceAtLeast(1))
                 val targetW = (bitmap.width * scale).toInt().coerceAtLeast(1)
                 val targetH = (bitmap.height * scale).toInt().coerceAtLeast(1)
                 val scaled = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bitmap, targetW, targetH, true) else bitmap
                 val bytes = java.io.ByteArrayOutputStream().use { out ->
-                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, out)
+                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 68, out)
                     out.toByteArray()
                 }
                 val fileName = "${folder}_${UUID.randomUUID()}.jpg"
@@ -319,6 +325,7 @@ object SupabaseClient {
                 val uploadedOk = try {
                     val resp = httpClient.post(storageUrl) {
                         supabaseHeaders()
+                        header("x-upsert", "true")
                         contentType(ContentType.Image.JPEG)
                         setBody(bytes)
                     }
