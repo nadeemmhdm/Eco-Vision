@@ -2907,16 +2907,6 @@ object SupabaseClient {
             )
         }
 
-        val deliveringAgentId = updatedOrder?.assignedAgentId ?: agentProfile?.id
-        if (newStatus == "delivered" && !deliveringAgentId.isNullOrBlank()) {
-            awardLeafCoins(
-                userId = deliveringAgentId,
-                coins = 15,
-                type = "agent_delivery_reward",
-                description = "Agent reward for delivering order #${orderId.take(6)}"
-            )
-        }
-
         return try {
             httpClient.patch("$REST_URL/marketplace_orders") {
                 supabaseHeaders()
